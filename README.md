@@ -1,0 +1,61 @@
+# clip
+
+A clipboard manager with the same philosophy as [wall-carousel](../wall-carousel):
+small C programs, no desktop-environment dependency, the same behaviour on
+X11 and Wayland, and a picker that looks good without a 500 MB framework.
+
+```
+clipd              daemon: watches the clipboard, keeps the history
+clip-ui            picker: search, preview, pin, copy back (Raven UI)
+```
+
+## How it works
+
+`clipd` is a small daemon with no GUI:
+
+* **Wayland**: speaks `ext-data-control-v1` itself (libwayland, the protocol
+  XML is in `protocols/`). Works on niri, Hyprland, Sway, River, wlroots and
+  anything else exposing data-control. GNOME refuses background clipboard
+  access by design, so no daemon can work there without an extension.
+* **X11**: a plain XCB window with XFIXES selection events, reading TARGETS,
+  UTF8_STRING, image/png and INCR transfers. No `xclip`/`clipnotify` needed.
+* Everything is stored under `~/.local/share/clip` (override: `CLIP_DIR`):
+  `index.tsv` (newest first) and `blobs/<sha256>` for the payloads.
+  Deduplicated by content, capped at 1000 entries / 512 MB, pinned entries
+  are never pruned.
+* A control socket at `$CLIP_DIR/clip.sock` for the picker:
+  `LIST`, `PIN <hash> <0|1>`, `DELETE <hash>`, `CLEAR` (keeps pinned).
+
+`clip-ui` is a Raven window (GTK-free, Vulkan): a search field, a thumbnail
+list, an expanded preview of the selected entry whose size follows the
+image's own aspect ratio, Pin/Unpin and Copy, and Clear all.
+Copying hands the payload to a tiny holder (`wl-copy` on Wayland, `xclip` on
+X11) so the clipboard survives the picker closing.
+
+## Build
+
+```sh
+make            # clipd -> build/clipd
+cd ui && make   # clip-ui (Raven SDK in ../raven-sdk)
+```
+
+Dependencies: `gcc`, `libwayland`, `xcb`, `xcb-xfixes`, `libx11` (for the
+Raven SDK), `wayland-scanner`, `wl-clipboard`/`xclip` for copying back,
+ImageMagick for thumbnails and image dimensions.
+
+## Run
+
+```sh
+build/clipd --dir ~/.local/share/clip &
+ui/clip-ui
+```
+
+At login, start the daemon from your WM (niri):
+
+```kdl
+spawn-at-startup "clipd"
+bind Mod+V { spawn "clip-ui"; }
+```
+
+The picker is a fixed-size borderless window, so niri floats it on its own.
+Key `app.quit`/`Escape` closes it; arrows move, Enter copies, `Ctrl+P` pins.

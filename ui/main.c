@@ -1,0 +1,997 @@
+/*
+ * clip-ui - the clipboard picker: search, browse, preview, copy back.
+ *
+ * Reads the history the clipd daemon keeps in $CLIP_DIR (default
+ * ~/.local/share/clip): index.tsv, newest first, and blobs/<sha256>.
+ * Copying hands the payload to a small holder (wl-copy / xclip) that keeps
+ * serving the clipboard after this window quits.
+ */
+#include <Raven.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define PREVIEW_LIMIT (256 * 1024)
+#define MAX_ROWS 60
+
+typedef struct {
+    char hash[65];
+    char *mime;
+    unsigned long long size;
+    long long time;
+    int pinned;
+    char *snippet; /* first bytes of text entries, for search and the list */
+    int iw, ih;    /* natural size of an image, 0 until known */
+} Entry;
+
+typedef struct {
+    char hash[65];
+    Rid tex;
+} Thumb;
+
+typedef struct {
+    Rid window, search, scroll, listbox, header;
+    Entry *entries;
+    int n;
+    int *filtered;
+    int nf;
+    int sel;
+    char *dir;
+    Rid preview_tex;
+    char preview_hash[65];
+    Rid pending_tex;
+} UI;
+
+static UI app;
+static Thumb *g_thumbs;
+static int g_nthumbs;
+
+/* ---------------------------------------------------------------- files */
+
+static char *path_join3(const char *a, const char *b, const char *c)
+{
+    size_t n = strlen(a) + strlen(b) + strlen(c) + 3;
+    char *p = malloc(n);
+    if (p)
+        snprintf(p, n, "%s/%s/%s", a, b, c);
+    return p;
+}
+
+static char *blob_path(const char *hash)
+{
+    size_t n = strlen(app.dir) + strlen(hash) + 10;
+    char *p = malloc(n);
+    if (p)
+        snprintf(p, n, "%s/blobs/%s", app.dir, hash);
+    return p;
+}
+
+static char *read_file(const char *path, size_t limit, size_t *out_len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    size_t cap = 4096, len = 0;
+    char *buf = malloc(cap + 1);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    while (len < limit) {
+        if (len == cap) {
+            cap *= 2;
+            char *nb = realloc(buf, cap + 1);
+            if (!nb)
+                break;
+            buf = nb;
+        }
+        size_t want = cap - len;
+        if (want > limit - len)
+            want = limit - len;
+        size_t r = fread(buf + len, 1, want, f);
+        if (r == 0)
+            break;
+        len += r;
+    }
+    fclose(f);
+    buf[len] = '\0';
+    if (out_len)
+        *out_len = len;
+    return buf;
+}
+
+static int mkdir_p(const char *path)
+{
+    char *p = strdup(path);
+    if (!p)
+        return -1;
+    for (char *q = p + 1; *q; q++) {
+        if (*q != '/')
+            continue;
+        *q = '\0';
+        if (mkdir(p, 0755) != 0 && access(p, F_OK) != 0) {
+            free(p);
+            return -1;
+        }
+        *q = '/';
+    }
+    int r = mkdir(p, 0755);
+    free(p);
+    return (r == 0 || access(path, F_OK) == 0) ? 0 : -1;
+}
+
+/* Keep valid UTF-8, turn control bytes into spaces, bad bytes into '?'. */
+static void sanitize_utf8(char *s)
+{
+    unsigned char *p = (unsigned char *)s;
+    while (*p) {
+        if (*p < 0x80) {
+            if (*p < 0x20 || *p == 0x7f)
+                *p = ' ';
+            p++;
+        } else if ((*p & 0xe0) == 0xc0 && (p[1] & 0xc0) == 0x80) {
+            p += 2;
+        } else if ((*p & 0xf0) == 0xe0 && (p[1] & 0xc0) == 0x80 &&
+                   (p[2] & 0xc0) == 0x80) {
+            p += 3;
+        } else if ((*p & 0xf8) == 0xf0 && (p[1] & 0xc0) == 0x80 &&
+                   (p[2] & 0xc0) == 0x80 && (p[3] & 0xc0) == 0x80) {
+            p += 4;
+        } else {
+            *p++ = '?';
+        }
+    }
+}
+
+static void utf8_trunc(char *s, size_t max)
+{
+    size_t n = strlen(s);
+    if (n <= max)
+        return;
+    size_t i = max;
+    while (i > 0 && ((unsigned char)s[i] & 0xc0) == 0x80)
+        i--;
+    s[i] = '\0';
+}
+
+static int is_text(const char *mime)
+{
+    return !strncmp(mime, "text/", 5);
+}
+
+static int is_image(const char *mime)
+{
+    return !strncmp(mime, "image/", 6);
+}
+
+/* ---------------------------------------------------------------- store */
+
+static char *store_dir(void)
+{
+    const char *d = getenv("CLIP_DIR");
+    if (d && *d)
+        return strdup(d);
+    const char *home = getenv("HOME");
+    if (!home)
+        return NULL;
+    char *p = malloc(strlen(home) + 32);
+    if (p)
+        sprintf(p, "%s/.local/share/clip", home);
+    return p;
+}
+
+static void free_entries(void)
+{
+    for (int i = 0; i < app.n; i++) {
+        free(app.entries[i].mime);
+        free(app.entries[i].snippet);
+    }
+    free(app.entries);
+    app.entries = NULL;
+    app.n = 0;
+}
+
+static void add_entry_line(char *line)
+{
+    char *save = NULL;
+    char *hash = strtok_r(line, "\t\n", &save);
+    char *mime = strtok_r(NULL, "\t\n", &save);
+    char *size = strtok_r(NULL, "\t\n", &save);
+    char *time = strtok_r(NULL, "\t\n", &save);
+    char *pinned = strtok_r(NULL, "\t\n", &save);
+    if (!hash || strlen(hash) != 64 || !mime)
+        return;
+    Entry *e = realloc(app.entries, (app.n + 1) * sizeof *e);
+    if (!e)
+        return;
+    app.entries = e;
+    e = &app.entries[app.n++];
+    memset(e, 0, sizeof *e);
+    memcpy(e->hash, hash, 65);
+    e->mime = strdup(mime);
+    e->size = size ? strtoull(size, NULL, 10) : 0;
+    e->time = time ? strtoll(time, NULL, 10) : 0;
+    e->pinned = pinned ? atoi(pinned) : 0;
+    if (is_text(e->mime)) {
+        char *bp = blob_path(e->hash);
+        size_t len = 0;
+        char *data = bp ? read_file(bp, 4096, &len) : NULL;
+        free(bp);
+        if (data) {
+            sanitize_utf8(data);
+            for (char *q = data; *q; q++)
+                if (*q == '\n' || *q == '\r' || *q == '\t')
+                    *q = ' ';
+            e->snippet = data;
+        }
+    }
+}
+
+static int write_all(int fd, const char *buf, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, buf + off, len - off);
+        if (w <= 0)
+            return 0;
+        off += (size_t)w;
+    }
+    return 1;
+}
+
+/* One command to the daemon, NULL when it is not running. */
+static char *daemon_cmd(const char *cmd)
+{
+    size_t pn = strlen(app.dir) + 16;
+    char *path = malloc(pn);
+    if (!path)
+        return NULL;
+    snprintf(path, pn, "%s/clip.sock", app.dir);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        free(path);
+        return NULL;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
+    free(path);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        close(fd);
+        return NULL;
+    }
+    char *out = NULL;
+    if (write_all(fd, cmd, strlen(cmd)) && write_all(fd, "\n", 1)) {
+        size_t cap = 4096, len = 0;
+        out = malloc(cap);
+        while (out) {
+            if (len == cap) {
+                cap *= 2;
+                char *nb = realloc(out, cap);
+                if (!nb) {
+                    free(out);
+                    out = NULL;
+                    break;
+                }
+                out = nb;
+            }
+            ssize_t r = read(fd, out + len, cap - len);
+            if (r > 0)
+                len += (size_t)r;
+            else if (r == 0)
+                break;
+            else if (errno != EINTR) {
+                free(out);
+                out = NULL;
+                break;
+            }
+        }
+        if (out)
+            out[len] = '\0';
+    }
+    close(fd);
+    return out;
+}
+
+static int load_entries(void)
+{
+    if (!app.dir)
+        app.dir = store_dir();
+    if (!app.dir)
+        return 0;
+    free_entries();
+    char *list = daemon_cmd("LIST");
+    if (list) {
+        char *save = NULL;
+        for (char *line = strtok_r(list, "\n", &save); line;
+             line = strtok_r(NULL, "\n", &save))
+            add_entry_line(line);
+        free(list);
+    } else {
+        size_t n = strlen(app.dir) + 16;
+        char *path = malloc(n);
+        if (!path)
+            return 0;
+        snprintf(path, n, "%s/index.tsv", app.dir);
+        FILE *f = fopen(path, "r");
+        free(path);
+        if (!f)
+            return 0;
+        char *line = NULL;
+        size_t linecap = 0;
+        while (getline(&line, &linecap, f) > 0)
+            add_entry_line(line);
+        free(line);
+        fclose(f);
+    }
+    free(app.filtered);
+    app.filtered = calloc(app.n ? app.n : 1, sizeof *app.filtered);
+    return 1;
+}
+
+/* ---------------------------------------------------------------- thumbs */
+
+static int run_cmd(char *const argv[])
+{
+    pid_t p = fork();
+    if (p == 0) {
+        int fd = open("/dev/null", O_RDWR);
+        if (fd >= 0) {
+            dup2(fd, 1);
+            dup2(fd, 2);
+        }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    if (p < 0)
+        return 0;
+    int st = 0;
+    waitpid(p, &st, 0);
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+static char *thumb_dir(void)
+{
+    const char *cache = getenv("XDG_CACHE_HOME");
+    char *base;
+    if (cache && *cache) {
+        base = strdup(cache);
+    } else {
+        const char *home = getenv("HOME");
+        base = home ? path_join3(home, ".cache", "") : NULL;
+    }
+    if (!base)
+        return NULL;
+    size_t n = strlen(base) + 32;
+    char *dir = malloc(n);
+    if (dir)
+        snprintf(dir, n, "%s/clip/thumbs", base);
+    free(base);
+    if (dir)
+        mkdir_p(dir);
+    return dir;
+}
+
+static char *ensure_thumb(Entry *e)
+{
+    char *dir = thumb_dir();
+    if (!dir)
+        return NULL;
+    size_t n = strlen(dir) + strlen(e->hash) + 8;
+    char *path = malloc(n);
+    if (!path) {
+        free(dir);
+        return NULL;
+    }
+    snprintf(path, n, "%s/%s.png", dir, e->hash);
+    free(dir);
+    if (access(path, R_OK) == 0)
+        return path;
+    char *blob = blob_path(e->hash);
+    if (!blob) {
+        free(path);
+        return NULL;
+    }
+    char *argv[] = {"magick", blob, "-thumbnail", "96x96", path, NULL};
+    int ok = run_cmd(argv);
+    if (!ok) {
+        char *argv2[] = {"convert", blob, "-thumbnail", "96x96", path, NULL};
+        ok = run_cmd(argv2);
+    }
+    free(blob);
+    if (!ok) {
+        free(path);
+        return NULL;
+    }
+    return path;
+}
+
+static Rid thumb_for(Entry *e)
+{
+    for (int i = 0; i < g_nthumbs; i++)
+        if (!strcmp(g_thumbs[i].hash, e->hash))
+            return g_thumbs[i].tex;
+    char *p = ensure_thumb(e);
+    Rid tex = p ? Rtexture_create_from_file(p) : R_INVALID_ID;
+    free(p);
+    Thumb *t = realloc(g_thumbs, (g_nthumbs + 1) * sizeof *t);
+    if (!t) {
+        if (tex != R_INVALID_ID)
+            Rtexture_destroy(tex);
+        return R_INVALID_ID;
+    }
+    g_thumbs = t;
+    memcpy(t[g_nthumbs].hash, e->hash, 65);
+    t[g_nthumbs].tex = tex;
+    g_nthumbs++;
+    return tex;
+}
+
+/* Ask ImageMagick for the natural size once per image. */
+static void ensure_dims(Entry *e)
+{
+    if (e->iw || !is_image(e->mime))
+        return;
+    char *blob = blob_path(e->hash);
+    if (!blob)
+        return;
+    int fds[2];
+    if (pipe(fds) != 0) {
+        free(blob);
+        return;
+    }
+    pid_t p = fork();
+    if (p == 0) {
+        dup2(fds[1], 1);
+        close(fds[0]);
+        close(fds[1]);
+        execlp("identify", "identify", "-format", "%w %h", blob, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    if (p > 0) {
+        char buf[64] = "";
+        ssize_t r = read(fds[0], buf, sizeof buf - 1);
+        if (r > 0) {
+            buf[r] = '\0';
+            sscanf(buf, "%d %d", &e->iw, &e->ih);
+        }
+        waitpid(p, NULL, 0);
+    }
+    close(fds[0]);
+    free(blob);
+}
+
+/* ---------------------------------------------------------------- filter */
+
+static int matches(Entry *e, const char *q)
+{
+    if (strcasestr(e->mime, q))
+        return 1;
+    return e->snippet && strcasestr(e->snippet, q);
+}
+
+static void filter(void)
+{
+    const char *q = Rtext_input_get_text(app.search);
+    app.nf = 0;
+    for (int i = 0; i < app.n; i++)
+        if (!q || !*q || matches(&app.entries[i], q))
+            app.filtered[app.nf++] = i;
+    if (app.sel >= app.nf)
+        app.sel = app.nf ? app.nf - 1 : 0;
+}
+
+/* ---------------------------------------------------------------- layout */
+
+static Rid vbox(Rid parent, float spacing, int fill)
+{
+    Rid w = Rwidget_add_child(parent, Rwidget_create(R_WIDGET_VBOX));
+    Rpanel_set_spacing(w, spacing);
+    if (fill)
+        Rslot_set_fill(w, 1);
+    return w;
+}
+
+static Rid hbox(Rid parent, float spacing, int fill)
+{
+    Rid w = Rwidget_add_child(parent, Rwidget_create(R_WIDGET_HBOX));
+    Rpanel_set_spacing(w, spacing);
+    if (fill)
+        Rslot_set_fill(w, 1);
+    return w;
+}
+
+static Rid border(Rid parent, float radius, float pad)
+{
+    Rid w = Rwidget_add_child(parent, Rwidget_create(R_WIDGET_BORDER));
+    Rborder_set_corner_radius(w, radius, radius, radius, radius);
+    Rborder_set_padding(w, pad, pad, pad, pad);
+    return w;
+}
+
+static Rid label(Rid parent, const char *text, float size, float opacity)
+{
+    Rid l = Rwidget_add_child(parent, Rlabel_create(text));
+    Rlabel_set_text_size(l, size);
+    Rwidget_set_opacity(l, opacity);
+    Rslot_set_valign(l, R_VALIGN_CENTER);
+    return l;
+}
+
+/* The big preview: natural size when the image fits, scaled down otherwise.
+ * Returns the height it takes. */
+static float preview_size(Entry *e, int *out_w, int *out_h)
+{
+    int iw = e->iw, ih = e->ih;
+    if (!iw || !ih) {
+        *out_w = 0;
+        *out_h = 0;
+        return 0;
+    }
+    float avail_w = 310.0f, max_h = 130.0f;
+    float scale = avail_w / (float)iw;
+    if (ih * scale > max_h)
+        scale = max_h / (float)ih;
+    float h = ih * scale;
+    *out_w = (int)(iw * scale);
+    *out_h = (int)h;
+    return h;
+}
+
+static float est_row_height(int fi)
+{
+    float h = 66.0f;
+    if (fi != app.sel)
+        return h;
+    Entry *e = &app.entries[app.filtered[fi]];
+    if (is_image(e->mime)) {
+        int w, ph;
+        preview_size(e, &w, &ph);
+        return h + ph + 10.0f;
+    }
+    if (e->snippet)
+        h += 8.0f + 18.0f * 6;
+    return h;
+}
+
+static void rebuild_rows(void);
+static void copy_selected(void);
+static void on_pin_clicked(Rid button, void *ud);
+static void toggle_pin(int fi);
+
+static int on_row_event(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    int fi = (int)(intptr_t)ud - 1;
+    if (ev->type == R_EVENT_MOUSE_DOWN && ev->button == R_MOUSE_LEFT) {
+        if (Rwidget_get_type(ev->target) == R_WIDGET_BUTTON)
+            return 0;
+        app.sel = fi;
+        if (ev->clicks >= 2) {
+            copy_selected();
+            return 1;
+        }
+        rebuild_rows();
+        return 1;
+    }
+    return 0;
+}
+
+static void rebuild_rows(void)
+{
+    if (app.pending_tex != R_INVALID_ID) {
+        Rtexture_destroy(app.pending_tex);
+        app.pending_tex = R_INVALID_ID;
+    }
+    Rwidget_clear_children(app.listbox);
+    if (app.preview_tex != R_INVALID_ID) {
+        app.pending_tex = app.preview_tex;
+        app.preview_tex = R_INVALID_ID;
+    }
+    app.preview_hash[0] = '\0';
+
+    if (app.sel >= 0 && app.sel < app.nf) {
+        Entry *e = &app.entries[app.filtered[app.sel]];
+        if (is_image(e->mime)) {
+            ensure_dims(e);
+            char *bp = blob_path(e->hash);
+            if (bp) {
+                app.preview_tex = Rtexture_create_from_file(bp);
+                free(bp);
+            }
+        }
+    }
+
+    for (int fi = 0; fi < app.nf && fi < MAX_ROWS; fi++) {
+        Entry *e = &app.entries[app.filtered[fi]];
+        int selected = fi == app.sel;
+        Rid row = border(app.listbox, 12, 10);
+        if (selected) {
+            Rborder_set_background(row, 0.42f, 0.48f, 0.66f, 0.28f);
+            Rborder_set_outline(row, 1.0f, 0.62f, 0.68f, 0.85f, 0.35f);
+        } else {
+            Rborder_set_background(row, 1.0f, 1.0f, 1.0f, 0.03f);
+        }
+        Rwidget_set_event_callback(row, on_row_event,
+                                   (void *)(intptr_t)(fi + 1));
+
+        Rid col = vbox(row, 8, 1);
+        Rid top = hbox(col, 12, 0);
+
+        if (is_image(e->mime)) {
+            ensure_dims(e);
+            Rid tex = thumb_for(e);
+            if (tex != R_INVALID_ID) {
+                Rid img = Rwidget_add_child(top, Rwidget_create(R_WIDGET_IMAGE));
+                Rimage_set_texture(img, tex);
+                Rimage_set_stretch(img, R_STRETCH_COVER);
+                Rimage_set_corner_radius(img, 8);
+                Rwidget_set_size(img, 44, 44);
+            }
+        } else {
+            Rid icon = Rwidget_add_child(top, Rwidget_create(R_WIDGET_IMAGE));
+            Rimage_set_texture(icon, Ricon_get("file-text"));
+            Rimage_set_tint_text(icon, 1);
+            Rwidget_set_size(icon, 20, 20);
+            Rslot_set_valign(icon, R_VALIGN_CENTER);
+        }
+
+        Rid mid = vbox(top, 2, 1);
+        char primary[256];
+        if (is_image(e->mime))
+            snprintf(primary, sizeof primary, "Image");
+        else
+            snprintf(primary, sizeof primary, "%s",
+                     e->snippet && e->snippet[0] ? e->snippet : e->mime);
+        utf8_trunc(primary, 120);
+        label(mid, primary, 15, 0.95f);
+        char sub[160];
+        if (is_image(e->mime) && e->iw)
+            snprintf(sub, sizeof sub, "%s  ·  %.1f KB", e->mime,
+                     (double)e->size / 1024.0);
+        else
+            snprintf(sub, sizeof sub, "%s  ·  %.1f KB", e->mime,
+                     (double)e->size / 1024.0);
+        label(mid, sub, 11, 0.5f);
+
+        Rid right = vbox(top, 2, 0);
+        char meta[64] = "";
+        if (is_image(e->mime) && e->iw)
+            snprintf(meta, sizeof meta, "%s%d × %d", e->pinned ? "★  " : "",
+                     e->iw, e->ih);
+        else if (e->pinned)
+            snprintf(meta, sizeof meta, "★");
+        Rid ml = label(right, meta, 11, 0.5f);
+        Rslot_set_halign(right, R_HALIGN_RIGHT);
+        Rslot_set_halign(ml, R_HALIGN_RIGHT);
+        if (selected) {
+            Rid chip = border(top, 100, 5);
+            Rborder_set_background(chip, 1, 1, 1, 0.10f);
+            Rslot_set_valign(chip, R_VALIGN_CENTER);
+            Rid hint = Rwidget_add_child(chip, Rlabel_create("Copy  ⏎"));
+            Rlabel_set_text_size(hint, 11);
+            Rwidget_set_opacity(hint, 0.75f);
+            Rid pb = Rwidget_add_child(top,
+                Rbutton_create(e->pinned ? "Unpin" : "Pin"));
+            Rbutton_set_style(pb, R_BUTTON_FLAT);
+            Rbutton_set_clicked_callback(pb, on_pin_clicked,
+                                         (void *)(intptr_t)(fi + 1));
+            Rslot_set_valign(pb, R_VALIGN_CENTER);
+        }
+
+        if (selected && is_image(e->mime) && app.preview_tex != R_INVALID_ID) {
+            int pw, ph;
+            preview_size(e, &pw, &ph);
+            if (pw > 0 && ph > 0) {
+                Rid img = Rwidget_add_child(col, Rwidget_create(R_WIDGET_IMAGE));
+                Rimage_set_texture(img, app.preview_tex);
+                Rimage_set_stretch(img, R_STRETCH_FIT);
+                Rimage_set_corner_radius(img, 8);
+                Rwidget_set_size(img, pw, ph);
+                Rslot_set_halign(img, R_HALIGN_CENTER);
+            }
+        } else if (selected && !is_image(e->mime) && e->snippet) {
+            char *bp = blob_path(e->hash);
+            size_t len = 0;
+            char *text = bp ? read_file(bp, 16 * 1024, &len) : NULL;
+            free(bp);
+            if (text) {
+                sanitize_utf8(text);
+                utf8_trunc(text, 700);
+                Rid pv = Rwidget_add_child(col, Rlabel_create(text));
+                Rlabel_set_wrap(pv, 1);
+                Rlabel_set_text_size(pv, 13);
+                Rwidget_set_opacity(pv, 0.75f);
+                free(text);
+            }
+        }
+    }
+
+    /* keep the selected row in view */
+    if (app.nf > 0) {
+        float y = 0, view = 480;
+        for (int i = 0; i < app.sel && i < MAX_ROWS; i++)
+            y += est_row_height(i) + 8;
+        float h = est_row_height(app.sel);
+        float ox, oy;
+        Rscroll_box_get_offset(app.scroll, &ox, &oy);
+        if (y < oy)
+            oy = y;
+        else if (y + h > oy + view)
+            oy = y + h - view;
+        if (oy < 0)
+            oy = 0;
+        Rscroll_box_set_offset(app.scroll, 0, oy);
+    }
+}
+
+/* ---------------------------------------------------------------- actions */
+
+static void spawn_holder(const char *mime, const char *data, size_t len)
+{
+    int fds[2];
+    if (pipe(fds) != 0)
+        return;
+    pid_t p = fork();
+    if (p == 0) {
+        dup2(fds[0], 0);
+        close(fds[0]);
+        close(fds[1]);
+        if (getenv("WAYLAND_DISPLAY")) {
+            const char *t =
+                !strcmp(mime, "text/plain") ? "text/plain;charset=utf-8" : mime;
+            execlp("wl-copy", "wl-copy", "--type", t, (char *)NULL);
+        } else {
+            const char *t = !strcmp(mime, "text/plain") ? "UTF8_STRING" : mime;
+            execlp("xclip", "xclip", "-selection", "clipboard", "-t", t, "-i",
+                   (char *)NULL);
+        }
+        _exit(127);
+    }
+    close(fds[0]);
+    if (p > 0) {
+        size_t off = 0;
+        while (off < len) {
+            ssize_t w = write(fds[1], data + off, len - off);
+            if (w <= 0)
+                break;
+            off += (size_t)w;
+        }
+    }
+    close(fds[1]);
+}
+
+static void copy_selected(void)
+{
+    if (app.sel >= 0 && app.sel < app.nf) {
+        Entry *e = &app.entries[app.filtered[app.sel]];
+        char *bp = blob_path(e->hash);
+        size_t len = 0;
+        char *data = bp ? read_file(bp, (size_t)-1, &len) : NULL;
+        if (data)
+            spawn_holder(e->mime, data, len);
+        free(data);
+        free(bp);
+    }
+    Rquit(0);
+}
+
+static void refresh_all(void)
+{
+    int keep = app.sel;
+    load_entries();
+    filter();
+    app.sel = keep < app.nf ? keep : (app.nf ? app.nf - 1 : 0);
+    char h[64];
+    snprintf(h, sizeof h, "Clipboard history  ·  %d", app.nf);
+    Rlabel_set_text(app.header, h);
+    rebuild_rows();
+}
+
+static void toggle_pin(int fi)
+{
+    if (fi < 0 || fi >= app.nf)
+        return;
+    Entry *e = &app.entries[app.filtered[fi]];
+    char cmd[160];
+    snprintf(cmd, sizeof cmd, "PIN %s %d", e->hash, e->pinned ? 0 : 1);
+    char *r = daemon_cmd(cmd);
+    if (!r)
+        return;
+    free(r);
+    refresh_all();
+}
+
+static void on_pin_clicked(Rid button, void *ud)
+{
+    (void)button;
+    toggle_pin((int)(intptr_t)ud - 1);
+}
+
+static int clear_armed;
+
+static void on_clear_clicked(Rid button, void *ud)
+{
+    (void)ud;
+    if (!clear_armed) {
+        clear_armed = 1;
+        Rbutton_set_text(button, "Click again to clear");
+        return;
+    }
+    clear_armed = 0;
+    Rbutton_set_text(button, "Clear all");
+    char *r = daemon_cmd("CLEAR");
+    free(r);
+    refresh_all();
+}
+
+static void on_search_changed(Rid input, const char *text, void *user_data)
+{
+    (void)input;
+    (void)text;
+    (void)user_data;
+    app.sel = 0;
+    filter();
+    rebuild_rows();
+    char h[64];
+    snprintf(h, sizeof h, "Clipboard history  ·  %d", app.nf);
+    Rlabel_set_text(app.header, h);
+}
+
+static void on_commit(Rid input, const char *text, void *user_data)
+{
+    (void)input;
+    (void)text;
+    (void)user_data;
+    copy_selected();
+}
+
+static void move_selection(int delta)
+{
+    if (!app.nf)
+        return;
+    int sel = app.sel + delta;
+    if (sel < 0)
+        sel = 0;
+    if (sel >= app.nf)
+        sel = app.nf - 1;
+    app.sel = sel;
+    rebuild_rows();
+}
+
+static void on_action(Rid sender, const char *action, void *user_data)
+{
+    (void)sender;
+    (void)user_data;
+    if (!strcmp(action, "clip.down"))
+        move_selection(1);
+    else if (!strcmp(action, "clip.up"))
+        move_selection(-1);
+    else if (!strcmp(action, "clip.copy"))
+        copy_selected();
+    else if (!strcmp(action, "clip.pin"))
+        toggle_pin(app.sel);
+}
+
+/* ---------------------------------------------------------------- window */
+
+static void build_ui(void)
+{
+    app.window = Rwindow_create("Clipboard", 760, 620,
+                                R_WINDOW_BORDERLESS | R_WINDOW_NO_RESIZE);
+    Rwindow_center(app.window);
+
+    Rid root = Rwidget_create(R_WIDGET_VBOX);
+    Rpanel_set_spacing(root, 12);
+    Rslot_set_padding(root, 16, 16, 16, 16);
+    Rwindow_set_content(app.window, root);
+    Rwidget_set_transition(root, R_TRANSITION_FADE, 0);
+
+    Rid top = hbox(root, 10, 0);
+    Rid find_icon = Rwidget_add_child(top, Rwidget_create(R_WIDGET_IMAGE));
+    Rimage_set_texture(find_icon, Ricon_get("search"));
+    Rimage_set_tint_text(find_icon, 1);
+    Rwidget_set_size(find_icon, 18, 18);
+    Rslot_set_valign(find_icon, R_VALIGN_CENTER);
+
+    app.search = Rwidget_add_child(top, Rwidget_create(R_WIDGET_TEXT_INPUT));
+    Rtext_input_set_placeholder(app.search, "Search the clipboard...");
+    Rslot_set_fill(app.search, 1);
+    Rtext_input_set_changed_callback(app.search, on_search_changed, &app);
+    Rtext_input_set_committed_callback(app.search, on_commit, &app);
+
+    Rid pill = border(top, 100, 6);
+    Rborder_set_background(pill, 1, 1, 1, 0.06f);
+    Rid ph = hbox(pill, 6, 0);
+    Rid pill_icon = Rwidget_add_child(ph, Rwidget_create(R_WIDGET_IMAGE));
+    Rimage_set_texture(pill_icon, Ricon_get("clipboard"));
+    Rimage_set_tint_text(pill_icon, 1);
+    Rwidget_set_size(pill_icon, 14, 14);
+    Rslot_set_valign(pill_icon, R_VALIGN_CENTER);
+    label(ph, "Clipboard", 12, 0.8f);
+    Rslot_set_valign(pill, R_VALIGN_CENTER);
+
+    Rid head = hbox(root, 8, 0);
+    app.header = label(head, "", 12, 0.6f);
+    Rslot_set_fill(app.header, 1);
+    Rslot_set_halign(app.header, R_HALIGN_LEFT);
+    Rid clear = Rwidget_add_child(head, Rbutton_create("Clear all"));
+    Rbutton_set_style(clear, R_BUTTON_FLAT);
+    Rbutton_set_clicked_callback(clear, on_clear_clicked, NULL);
+    Rslot_set_valign(clear, R_VALIGN_CENTER);
+
+    app.scroll = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SCROLL_BOX));
+    Rslot_set_fill(app.scroll, 1);
+    app.listbox = Rwidget_add_child(app.scroll, Rwidget_create(R_WIDGET_VBOX));
+    Rpanel_set_spacing(app.listbox, 8);
+
+    Rid foot = hbox(root, 14, 0);
+    label(foot, "↑↓ move", 11, 0.45f);
+    label(foot, "Enter copy", 11, 0.45f);
+    label(foot, "Esc quit", 11, 0.45f);
+
+    Rwindow_register_shortcut(app.window, R_KEY_ESCAPE, 0, "app.quit");
+    Rwindow_register_shortcut(app.window, R_KEY_DOWN, 0, "clip.down");
+    Rwindow_register_shortcut(app.window, R_KEY_UP, 0, "clip.up");
+    Rwindow_register_shortcut(app.window, R_KEY_P, R_MOD_CTRL, "clip.pin");
+    Raction_bind("clip.down", on_action, &app);
+    Raction_bind("clip.up", on_action, &app);
+    Raction_bind("clip.pin", on_action, &app);
+    Raction_bind("clip.copy", on_action, &app);
+
+    Rwidget_focus(app.search);
+}
+
+int main(void)
+{
+    if (!Rinit(R_BACKEND_DEFAULT))
+        return 1;
+    const char *theme = getenv("CLIP_UI_THEME");
+    Rtheme_apply(theme && !strcmp(theme, "dark") ? R_THEME_DARK
+                                                 : R_THEME_GLASS_DARK);
+    app.preview_tex = R_INVALID_ID;
+    app.pending_tex = R_INVALID_ID;
+    app.sel = 0;
+    if (!load_entries()) {
+        fprintf(stderr, "clip-ui: no clipboard store found\n");
+        Rshutdown();
+        return 1;
+    }
+    build_ui();
+    filter();
+    const char *sel = getenv("CLIP_UI_SEL");
+    if (sel)
+        app.sel = atoi(sel);
+    rebuild_rows();
+    char h[64];
+    snprintf(h, sizeof h, "Clipboard history  ·  %d", app.nf);
+    Rlabel_set_text(app.header, h);
+    const char *shot = getenv("CLIP_UI_SHOT");
+    if (shot) {
+        for (int i = 0; i < 12; i++)
+            Rdraw_frame();
+        if (getenv("CLIP_UI_TREE"))
+            fprintf(stderr, "%s\n", Rtest_dump_tree(app.window));
+        Rtest_save_png(app.window, shot);
+        Rquit(0);
+    }
+    while (Rwait_frame(-1.0)) {
+    }
+    for (int i = 0; i < g_nthumbs; i++)
+        if (g_thumbs[i].tex != R_INVALID_ID)
+            Rtexture_destroy(g_thumbs[i].tex);
+    free(g_thumbs);
+    Rshutdown();
+    return 0;
+}
