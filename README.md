@@ -59,3 +59,12 @@ bind Mod+V { spawn "clip-ui"; }
 
 The picker is a fixed-size borderless window, so niri floats it on its own.
 Key `app.quit`/`Escape` closes it; arrows move, Enter copies, `Ctrl+P` pins.
+
+## Picker tabs
+
+The picker has the clipboard list plus favorites (pinned entries), emoji,
+GIF, kaomoji and symbols tabs. The GIF tab searches public GIF sites: the
+sources are URL templates in `~/.config/clip/gif-sources.conf`, one per line,
+with `%s` where the query goes (defaults: the Giphy and Tenor search pages).
+The `...` button next to the search shows the sources and adds a new one, so a
+site that changes or disappears can be replaced without rebuilding.

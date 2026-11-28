@@ -10,6 +10,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +40,59 @@ typedef struct {
     Rid tex;
 } Thumb;
 
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+typedef enum {
+    TAB_CLIP,
+    TAB_FAV,
+    TAB_EMOJI,
+    TAB_GIF,
+    TAB_KAOMOJI,
+    TAB_SYMBOLS,
+    TAB_COUNT
+} Tab;
+
+static const char *const g_emoji[] = {
+    "\U0001F600", "\U0001F604", "\U0001F601", "\U0001F602", "\U0001F923",
+    "\U0001F60A", "\U0001F60D", "\U0001F618", "\U0001F60E", "\U0001F914",
+    "\U0001F634", "\U0001F622", "\U0001F62D", "\U0001F621", "\U0001F92F",
+    "\U0001F973", "\U0001F44D", "\U0001F44E", "\U0001F44F", "\U0001F64F",
+    "\U0001F4AA", "\U0001F440", "\u2764\uFE0F", "\U0001F9E1", "\U0001F49B",
+    "\U0001F49A", "\U0001F499", "\U0001F49C", "\U0001F5A4", "\U0001F525",
+    "\u2728", "\U0001F389", "\U0001F4AF", "\u2B50", "\U0001F308",
+    "\u2600\uFE0F", "\U0001F319", "\U0001F338", "\U0001F340", "\U0001F355",
+    "\U0001F37A", "\u2615", "\U0001F680", "\U0001F4A1", "\u2705",
+    "\u274C", "\u26A0\uFE0F", "\U0001F4BB"
+};
+
+static const char *const g_kaomoji[] = {
+    "(^_^)", "(^_^)v", "(\uFFE3\u25BD\uFFE3)", "(\u30FB\u2200\u30FB)",
+    "(\uFF3E\u25BD\uFF3E)", "(T_T)", "(>_<)", "(o_O)", "(*_*)", "(\u00AC_\u00AC)",
+    "\u00AF\\_(\u30C4)_/\u00AF", "\u30FD(\u2022\u203F\u2022)\u30CE",
+    "(\u256F\u00B0\u25A1\u00B0)\u256F\uFE35 \u253B\u2501\u253B",
+    "\u252C\u2500\u252C\u30CE( \u00BA _ \u00BA\u30CE)", "(\u0E07'\u0300-'\u0301)\u0E07",
+    "(\u3065\uFF61\u25D5\u203F\u203F\u25D5\uFF61)\u3065", "\u0295\u2022\u1D25\u2022\u0294",
+    "(\u2022_\u2022) ( \u2022_\u2022)>\u2310\u25A0\u2500\u25A0 (\u2310\u25A0_\u25A0)",
+    "(\u3063\u25D4\u25E1\u25D4)\u3063", "\u0CA0_\u0CA0", "(@_@)", "(^\u03C9^)",
+    "UwU", "OwO", "o/", "\\o", "\\(^-^)/", "(>\u203F\u25E0)\u270C",
+    "( \u0361\u00B0 \u035C\u0296 \u0361\u00B0)", "(\u25D5\u203F\u25D5\u273F)"
+};
+
+static const char *const g_symbols[] = {
+    "\u2192", "\u2190", "\u2191", "\u2193", "\u2194", "\u21D2", "\u21D4",
+    "\u2713", "\u2717", "\u2605", "\u2606", "\u2665", "\u2666", "\u2663",
+    "\u2660", "\u2022", "\u2026", "\u00A9", "\u00AE", "\u2122", "\u20AC",
+    "\u00A3", "\u00A5", "\u00A2", "\u00B0", "\u00B1", "\u00D7", "\u00F7",
+    "\u2260", "\u2248", "\u2264", "\u2265", "\u221E", "\u221A", "\u2211",
+    "\u2206", "\u03A9", "\u00B5", "\u03C0", "\u00B6", "\u00A7", "\u2020"
+};
+
+typedef struct {
+    char *url;
+    Rid tex;
+} GifItem;
+
+
 typedef struct {
     Rid window, search, scroll, listbox, header;
     Entry *entries;
@@ -49,6 +104,18 @@ typedef struct {
     Rid preview_tex;
     char preview_hash[65];
     Rid pending_tex;
+
+    Tab tab;
+    Rid tab_btn[TAB_COUNT];
+    Rid search_row, clear_btn;
+    Rid clip_scroll, chip_scroll, chip_box;
+    Rid gif_view, gif_search, gif_grid, gif_status, gif_panel, gif_source_input, gif_sources_box;
+    GifItem *gifs;
+    int ngifs;
+    int gif_source;
+    char gif_query[128];
+    char gif_file[256];
+    pid_t gif_pid;
 } UI;
 
 static UI app;
@@ -483,11 +550,17 @@ static int matches(Entry *e, const char *q)
 
 static void filter(void)
 {
-    const char *q = Rtext_input_get_text(app.search);
     app.nf = 0;
-    for (int i = 0; i < app.n; i++)
-        if (!q || !*q || matches(&app.entries[i], q))
-            app.filtered[app.nf++] = i;
+    if (app.tab == TAB_FAV) {
+        for (int i = 0; i < app.n; i++)
+            if (app.entries[i].pinned)
+                app.filtered[app.nf++] = i;
+    } else {
+        const char *q = Rtext_input_get_text(app.search);
+        for (int i = 0; i < app.n; i++)
+            if (!q || !*q || matches(&app.entries[i], q))
+                app.filtered[app.nf++] = i;
+    }
     if (app.sel >= app.nf)
         app.sel = app.nf ? app.nf - 1 : 0;
 }
@@ -884,6 +957,527 @@ static void on_action(Rid sender, const char *action, void *user_data)
         toggle_pin(app.sel);
 }
 
+/* ---------------------------------------------------------------- tabs */
+
+static void update_header(void)
+{
+    char h[96];
+    switch (app.tab) {
+    case TAB_CLIP:
+        snprintf(h, sizeof h, "Clipboard history  \u00b7  %d", app.nf);
+        break;
+    case TAB_FAV:
+        snprintf(h, sizeof h, "Favorites  \u00b7  %d", app.nf);
+        break;
+    case TAB_EMOJI:
+        snprintf(h, sizeof h, "Emoji");
+        break;
+    case TAB_GIF:
+        snprintf(h, sizeof h, "GIF");
+        break;
+    case TAB_KAOMOJI:
+        snprintf(h, sizeof h, "Kaomoji");
+        break;
+    case TAB_SYMBOLS:
+        snprintf(h, sizeof h, "Symbols");
+        break;
+    default:
+        h[0] = '\0';
+    }
+    Rlabel_set_text(app.header, h);
+}
+
+static const char *const *tab_items(int *count)
+{
+    switch (app.tab) {
+    case TAB_EMOJI:
+        *count = COUNT(g_emoji);
+        return g_emoji;
+    case TAB_KAOMOJI:
+        *count = COUNT(g_kaomoji);
+        return g_kaomoji;
+    case TAB_SYMBOLS:
+        *count = COUNT(g_symbols);
+        return g_symbols;
+    default:
+        *count = 0;
+        return NULL;
+    }
+}
+
+static void on_chip_clicked(Rid button, void *ud)
+{
+    (void)button;
+    int idx = (int)(intptr_t)ud - 1;
+    int n;
+    const char *const *arr = tab_items(&n);
+    if (!arr || idx < 0 || idx >= n)
+        return;
+    spawn_holder("text/plain", arr[idx], strlen(arr[idx]));
+    Rquit(0);
+}
+
+static void rebuild_chips(void)
+{
+    Rwidget_clear_children(app.chip_box);
+    int n;
+    const char *const *arr = tab_items(&n);
+    for (int i = 0; arr && i < n; i++) {
+        Rid b = Rwidget_add_child(app.chip_box, Rbutton_create(arr[i]));
+        Rbutton_set_style(b, R_BUTTON_FLAT);
+        Rbutton_set_clicked_callback(b, on_chip_clicked,
+                                     (void *)(intptr_t)(i + 1));
+    }
+}
+
+/* ---------------------------------------------------------------- gif */
+
+static char *config_dir(void)
+{
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    char *base;
+    if (xdg && *xdg) {
+        base = strdup(xdg);
+    } else {
+        const char *home = getenv("HOME");
+        base = home ? path_join3(home, ".config", "") : NULL;
+    }
+    if (!base)
+        return NULL;
+    size_t n = strlen(base) + 16;
+    char *dir = malloc(n);
+    if (dir)
+        snprintf(dir, n, "%s/clip", base);
+    free(base);
+    if (dir)
+        mkdir_p(dir);
+    return dir;
+}
+
+static char *gif_sources_path(void)
+{
+    char *dir = config_dir();
+    if (!dir)
+        return NULL;
+    size_t n = strlen(dir) + 24;
+    char *p = malloc(n);
+    if (p)
+        snprintf(p, n, "%s/gif-sources.conf", dir);
+    free(dir);
+    return p;
+}
+
+static char *str_trim_dup(const char *s);
+static void on_add_source(Rid b, void *ud);
+static int load_gif_sources(char ***out)
+{
+    static const char *const defs[] = {
+        "https://giphy.com/search/%s",
+        "https://tenor.com/search/%s-gifs",
+    };
+    char *path = gif_sources_path();
+    FILE *f = path ? fopen(path, "r") : NULL;
+    free(path);
+    int n = 0;
+    char **list = NULL;
+    char *line = NULL;
+    size_t cap = 0;
+    if (f) {
+        while (getline(&line, &cap, f) > 0) {
+            char *t = str_trim_dup(line);
+            if (!t || !*t || *t == '#') {
+                free(t);
+                continue;
+            }
+            char **nl = realloc(list, (n + 1) * sizeof *nl);
+            if (!nl) {
+                free(t);
+                break;
+            }
+            list = nl;
+            list[n++] = t;
+        }
+        free(line);
+        fclose(f);
+    }
+    if (n == 0) {
+        list = malloc(COUNT(defs) * sizeof *list);
+        if (list) {
+            for (int i = 0; i < COUNT(defs); i++)
+                list[i] = strdup(defs[i]);
+            n = COUNT(defs);
+        }
+    }
+    *out = list;
+    return n;
+}
+static char *str_trim_dup(const char *s)
+{
+    while (*s == ' ' || *s == '\t')
+        s++;
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' ||
+                 s[n - 1] == '\t'))
+        n--;
+    char *o = malloc(n + 1);
+    if (o) {
+        memcpy(o, s, n);
+        o[n] = '\0';
+    }
+    return o;
+}
+
+static void save_gif_source(const char *tpl)
+{
+    char *path = gif_sources_path();
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (f) {
+        fprintf(f, "%s\n", tpl);
+        fclose(f);
+    }
+    free(path);
+}
+
+static char *percent_encode(const char *s)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = strlen(s);
+    char *o = malloc(n * 3 + 1);
+    if (!o)
+        return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+            c == '~') {
+            o[j++] = (char)c;
+        } else {
+            o[j++] = '%';
+            o[j++] = hex[c >> 4];
+            o[j++] = hex[c & 15];
+        }
+    }
+    o[j] = '\0';
+    return o;
+}
+
+extern char **environ;
+
+static void gif_start_source(void)
+{
+    char **src = NULL;
+    int n = load_gif_sources(&src);
+    if (app.gif_source >= n) {
+        for (int i = 0; i < n; i++)
+            free(src[i]);
+        free(src);
+        Rlabel_set_text(app.gif_status, "No GIF source answered");
+        return;
+    }
+    const char *tpl = src[app.gif_source];
+    char *enc = percent_encode(app.gif_query);
+    char *url = NULL;
+    if (enc) {
+        size_t need = strlen(tpl) + strlen(enc) + 1;
+        url = malloc(need);
+        if (url) {
+            const char *p = strstr(tpl, "%s");
+            if (p)
+                snprintf(url, need, "%.*s%s%s", (int)(p - tpl), tpl, enc, p + 2);
+            else
+                snprintf(url, need, "%s%s", tpl, enc);
+        }
+        free(enc);
+    }
+    for (int i = 0; i < n; i++)
+        free(src[i]);
+    free(src);
+    if (!url)
+        return;
+
+    snprintf(app.gif_file, sizeof app.gif_file, "/tmp/clip-gif-%d.json",
+             (int)getpid());
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 1, app.gif_file,
+                                    O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    char *argv[] = {"curl", "-sSL", "--max-time", "10", "-A",
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/126 Safari/537.36",
+                    url, NULL};
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, "curl", &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    free(url);
+    if (rc != 0) {
+        app.gif_source++;
+        gif_start_source();
+        return;
+    }
+    app.gif_pid = pid;
+    Rlabel_set_text(app.gif_status, "Searching...");
+}
+
+static int extract_gif_urls(const char *json, char ***out)
+{
+    char *s = strdup(json);
+    if (!s)
+        return 0;
+    for (char *p = s; (p = strstr(p, "\\/"));)
+        memmove(p, p + 1, strlen(p));
+    int n = 0;
+    char **list = NULL;
+    char *p = s;
+    while ((p = strstr(p, "http"))) {
+        char *e = p;
+        while (*e && *e != '"' && *e != '\\' && *e != ' ' && *e != '\n' &&
+               *e != '\r' && *e != '}')
+            e++;
+        char save = *e;
+        *e = '\0';
+        if (e - p > 8 && e - p < 1024 && strcasestr(p, ".gif")) {
+            int dup = 0;
+            for (int i = 0; i < n; i++)
+                if (!strcmp(list[i], p))
+                    dup = 1;
+            if (!dup) {
+                char **nl = realloc(list, (n + 1) * sizeof *nl);
+                if (!nl)
+                    break;
+                list = nl;
+                list[n++] = strdup(p);
+            }
+        }
+        *e = save;
+        p = e;
+    }
+    free(s);
+    *out = list;
+    return n;
+}
+
+static void rebuild_gif_grid(void);
+
+static void copy_gif(const char *url)
+{
+    char path[256];
+    snprintf(path, sizeof path, "/tmp/clip-gif-%d.gif", (int)getpid());
+    pid_t p = fork();
+    if (p == 0) {
+        execlp("curl", "curl", "-sSL", "--max-time", "15", "-o", path, url,
+               (char *)NULL);
+        _exit(127);
+    }
+    if (p > 0)
+        waitpid(p, NULL, 0);
+    size_t len = 0;
+    char *data = read_file(path, 32 * 1024 * 1024, &len);
+    unlink(path);
+    if (data)
+        spawn_holder("image/gif", data, len);
+    free(data);
+    Rquit(0);
+}
+
+static int on_gif_click(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    int idx = (int)(intptr_t)ud - 1;
+    if (ev->type != R_EVENT_MOUSE_DOWN || ev->button != R_MOUSE_LEFT)
+        return 0;
+    if (idx < 0 || idx >= app.ngifs)
+        return 0;
+    copy_gif(app.gifs[idx].url);
+    return 1;
+}
+
+static void rebuild_gif_grid(void)
+{
+    Rwidget_clear_children(app.gif_grid);
+    for (int i = 0; i < app.ngifs; i++) {
+        Rid card = border(app.gif_grid, 10, 4);
+        Rborder_set_background(card, 1, 1, 1, 0.05f);
+        Rwidget_set_event_callback(card, on_gif_click,
+                                   (void *)(intptr_t)(i + 1));
+        Rid img = Rwidget_add_child(card, Rwidget_create(R_WIDGET_IMAGE));
+        if (app.gifs[i].tex == R_INVALID_ID)
+            app.gifs[i].tex = Rtexture_create_from_url_async(app.gifs[i].url);
+        Rimage_set_texture(img, app.gifs[i].tex);
+        Rimage_set_stretch(img, R_STRETCH_COVER);
+        Rimage_set_corner_radius(img, 7);
+        Rwidget_set_size(img, 148, 104);
+    }
+    char st[64];
+    snprintf(st, sizeof st, "%d GIFs  \u00b7  click to copy", app.ngifs);
+    Rlabel_set_text(app.gif_status, st);
+}
+
+static void gif_fetch_done(void)
+{
+    size_t len = 0;
+    char *json = read_file(app.gif_file, 8 * 1024 * 1024, &len);
+    unlink(app.gif_file);
+    char **urls = NULL;
+    int n = json ? extract_gif_urls(json, &urls) : 0;
+    free(json);
+    if (n == 0) {
+        app.gif_source++;
+        gif_start_source();
+        return;
+    }
+    for (int i = 0; i < app.ngifs; i++)
+        free(app.gifs[i].url);
+    free(app.gifs);
+    app.ngifs = n > 12 ? 12 : n;
+    app.gifs = calloc(app.ngifs, sizeof *app.gifs);
+    if (app.gifs) {
+        for (int i = 0; i < app.ngifs; i++)
+            app.gifs[i].tex = R_INVALID_ID;
+        for (int i = 0; i < app.ngifs; i++)
+            app.gifs[i].url = urls[i];
+        for (int i = app.ngifs; i < n; i++)
+            free(urls[i]);
+    }
+    free(urls);
+    rebuild_gif_grid();
+}
+
+static void on_frame(double dt, void *ud)
+{
+    (void)dt;
+    (void)ud;
+    if (app.gif_pid <= 0)
+        return;
+    int st;
+    pid_t r = waitpid(app.gif_pid, &st, WNOHANG);
+    if (r != app.gif_pid)
+        return;
+    app.gif_pid = -1;
+    gif_fetch_done();
+}
+
+static void gif_search(const char *q)
+{
+    if (!q || !*q)
+        return;
+    snprintf(app.gif_query, sizeof app.gif_query, "%s", q);
+    app.gif_source = 0;
+    gif_start_source();
+}
+
+static void on_gif_committed(Rid input, const char *text, void *user_data)
+{
+    (void)input;
+    (void)user_data;
+    gif_search(text);
+}
+
+static void on_gif_search_clicked(Rid b, void *ud)
+{
+    (void)b;
+    (void)ud;
+    gif_search(Rtext_input_get_text(app.gif_search));
+}
+
+static void rebuild_sources_panel(void)
+{
+    Rwidget_clear_children(app.gif_sources_box);
+    char **src = NULL;
+    int n = load_gif_sources(&src);
+    for (int i = 0; i < n; i++) {
+        char buf[320];
+        snprintf(buf, sizeof buf, "%d. %s", i + 1, src[i]);
+        label(app.gif_sources_box, buf, 10, 0.55f);
+        free(src[i]);
+    }
+    free(src);
+    Rid row = hbox(app.gif_sources_box, 6, 0);
+    app.gif_source_input =
+        Rwidget_add_child(row, Rwidget_create(R_WIDGET_TEXT_INPUT));
+    Rtext_input_set_placeholder(app.gif_source_input,
+                                "https://site/search?q=%s");
+    Rslot_set_fill(app.gif_source_input, 1);
+    Rid add = Rwidget_add_child(row, Rbutton_create("Add"));
+    Rbutton_set_clicked_callback(add, on_add_source, NULL);
+}
+
+static void on_add_source(Rid b, void *ud)
+{
+    (void)b;
+    (void)ud;
+    const char *t = Rtext_input_get_text(app.gif_source_input);
+    if (t && *t) {
+        save_gif_source(t);
+        Rtext_input_set_text(app.gif_source_input, "");
+        rebuild_sources_panel();
+    }
+}
+
+static void on_gif_menu(Rid b, void *ud)
+{
+    (void)b;
+    (void)ud;
+    static int shown;
+    shown = !shown;
+    rebuild_sources_panel();
+    Rwidget_set_visibility(app.gif_panel, shown ? R_VISIBLE : R_COLLAPSED);
+}
+
+static void set_tab(Tab t)
+{
+    app.tab = t;
+    for (int i = 0; i < TAB_COUNT; i++) {
+        if (i == (int)t)
+            Rborder_set_background(app.tab_btn[i], 0.55f, 0.60f, 0.80f, 0.30f);
+        else
+            Rborder_set_background(app.tab_btn[i], 0, 0, 0, 0);
+    }
+    int list = (t == TAB_CLIP || t == TAB_FAV);
+    int chips = (t == TAB_EMOJI || t == TAB_KAOMOJI || t == TAB_SYMBOLS);
+    Rwidget_set_visibility(app.search_row, list ? R_VISIBLE : R_COLLAPSED);
+    Rwidget_set_visibility(app.clip_scroll, list ? R_VISIBLE : R_COLLAPSED);
+    Rwidget_set_visibility(app.chip_scroll, chips ? R_VISIBLE : R_COLLAPSED);
+    Rwidget_set_visibility(app.gif_view, t == TAB_GIF ? R_VISIBLE : R_COLLAPSED);
+    Rwidget_set_visibility(app.clear_btn, t == TAB_CLIP ? R_VISIBLE : R_COLLAPSED);
+    if (chips)
+        rebuild_chips();
+    filter();
+    rebuild_rows();
+    update_header();
+}
+
+static int on_tab_event(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    if (ev->type != R_EVENT_MOUSE_DOWN || ev->button != R_MOUSE_LEFT)
+        return 0;
+    set_tab((Tab)((intptr_t)ud - 1));
+    return 1;
+}
+
+static Rid tab_button(Rid parent, const char *icon, const char *text, Tab t)
+{
+    Rid b = border(parent, 9, 6);
+    Rid row = hbox(b, 6, 0);
+    if (icon) {
+        Rid im = Rwidget_add_child(row, Rwidget_create(R_WIDGET_IMAGE));
+        Rimage_set_texture(im, Ricon_get(icon));
+        Rimage_set_tint_text(im, 1);
+        Rwidget_set_size(im, 16, 16);
+        Rslot_set_valign(im, R_VALIGN_CENTER);
+    }
+    if (text) {
+        Rid l = Rwidget_add_child(row, Rlabel_create(text));
+        Rlabel_set_text_size(l, 13);
+        Rslot_set_valign(l, R_VALIGN_CENTER);
+    }
+    Rwidget_set_event_callback(b, on_tab_event, (void *)(intptr_t)(t + 1));
+    app.tab_btn[t] = b;
+    return b;
+}
+
 /* ---------------------------------------------------------------- window */
 
 static void build_ui(void)
@@ -898,7 +1492,17 @@ static void build_ui(void)
     Rwindow_set_content(app.window, root);
     Rwidget_set_transition(root, R_TRANSITION_FADE, 0);
 
-    Rid top = hbox(root, 10, 0);
+    Rid tabs = hbox(root, 6, 0);
+    Rslot_set_halign(tabs, R_HALIGN_CENTER);
+    tab_button(tabs, "paste", NULL, TAB_CLIP);
+    tab_button(tabs, "heart", NULL, TAB_FAV);
+    tab_button(tabs, NULL, "\u263A", TAB_EMOJI);
+    tab_button(tabs, NULL, "GIF", TAB_GIF);
+    tab_button(tabs, NULL, ";-)", TAB_KAOMOJI);
+    tab_button(tabs, NULL, "\u03A9", TAB_SYMBOLS);
+
+    app.search_row = hbox(root, 10, 0);
+    Rid top = app.search_row;
     Rid find_icon = Rwidget_add_child(top, Rwidget_create(R_WIDGET_IMAGE));
     Rimage_set_texture(find_icon, Ricon_get("search"));
     Rimage_set_tint_text(find_icon, 1);
@@ -926,15 +1530,45 @@ static void build_ui(void)
     app.header = label(head, "", 12, 0.6f);
     Rslot_set_fill(app.header, 1);
     Rslot_set_halign(app.header, R_HALIGN_LEFT);
-    Rid clear = Rwidget_add_child(head, Rbutton_create("Clear all"));
-    Rbutton_set_style(clear, R_BUTTON_FLAT);
-    Rbutton_set_clicked_callback(clear, on_clear_clicked, NULL);
-    Rslot_set_valign(clear, R_VALIGN_CENTER);
+    app.clear_btn = Rwidget_add_child(head, Rbutton_create("Clear all"));
+    Rbutton_set_style(app.clear_btn, R_BUTTON_FLAT);
+    Rbutton_set_clicked_callback(app.clear_btn, on_clear_clicked, NULL);
+    Rslot_set_valign(app.clear_btn, R_VALIGN_CENTER);
 
-    app.scroll = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SCROLL_BOX));
-    Rslot_set_fill(app.scroll, 1);
+    app.clip_scroll = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SCROLL_BOX));
+    Rslot_set_fill(app.clip_scroll, 1);
+    app.scroll = app.clip_scroll;
     app.listbox = Rwidget_add_child(app.scroll, Rwidget_create(R_WIDGET_VBOX));
     Rpanel_set_spacing(app.listbox, 8);
+
+    app.chip_scroll = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SCROLL_BOX));
+    Rslot_set_fill(app.chip_scroll, 1);
+    app.chip_box = Rwidget_add_child(app.chip_scroll, Rwidget_create(R_WIDGET_WRAP_BOX));
+    Rpanel_set_spacing(app.chip_box, 8);
+
+    app.gif_view = vbox(root, 8, 1);
+    Rid gh = hbox(app.gif_view, 8, 0);
+    app.gif_search = Rwidget_add_child(gh, Rwidget_create(R_WIDGET_TEXT_INPUT));
+    Rtext_input_set_placeholder(app.gif_search, "Search GIFs...");
+    Rslot_set_fill(app.gif_search, 1);
+    Rtext_input_set_committed_callback(app.gif_search, on_gif_committed, NULL);
+    Rid sb = Rwidget_add_child(gh, Rbutton_create("Search"));
+    Rbutton_set_clicked_callback(sb, on_gif_search_clicked, NULL);
+    Rid mb = Rwidget_add_child(gh, Rbutton_create("..."));
+    Rbutton_set_style(mb, R_BUTTON_FLAT);
+    Rbutton_set_clicked_callback(mb, on_gif_menu, NULL);
+
+    app.gif_panel = border(app.gif_view, 12, 8);
+    Rborder_set_background(app.gif_panel, 1, 1, 1, 0.05f);
+    Rwidget_set_visibility(app.gif_panel, R_COLLAPSED);
+    app.gif_sources_box = vbox(app.gif_panel, 6, 0);
+
+    app.gif_status = label(app.gif_view, "Type a search and press Enter", 11, 0.55f);
+
+    Rid gscroll = Rwidget_add_child(app.gif_view, Rwidget_create(R_WIDGET_SCROLL_BOX));
+    Rslot_set_fill(gscroll, 1);
+    app.gif_grid = Rwidget_add_child(gscroll, Rwidget_create(R_WIDGET_WRAP_BOX));
+    Rpanel_set_spacing(app.gif_grid, 10);
 
     Rid foot = hbox(root, 14, 0);
     label(foot, "↑↓ move", 11, 0.45f);
@@ -951,6 +1585,7 @@ static void build_ui(void)
     Raction_bind("clip.copy", on_action, &app);
 
     Rwidget_focus(app.search);
+    set_tab(TAB_CLIP);
 }
 
 int main(void)
@@ -969,14 +1604,22 @@ int main(void)
         return 1;
     }
     build_ui();
-    filter();
+    const char *tab = getenv("CLIP_UI_TAB");
+    if (tab) {
+        static const char *const names[] = {"clip", "fav", "emoji",
+                                           "gif", "kaomoji", "symbols"};
+        for (int i = 0; i < TAB_COUNT; i++)
+            if (!strcmp(tab, names[i]))
+                set_tab((Tab)i);
+    }
+    const char *query = getenv("CLIP_UI_QUERY");
+    if (query)
+        gif_search(query);
     const char *sel = getenv("CLIP_UI_SEL");
-    if (sel)
+    if (sel) {
         app.sel = atoi(sel);
-    rebuild_rows();
-    char h[64];
-    snprintf(h, sizeof h, "Clipboard history  ·  %d", app.nf);
-    Rlabel_set_text(app.header, h);
+        rebuild_rows();
+    }
     const char *shot = getenv("CLIP_UI_SHOT");
     if (shot) {
         for (int i = 0; i < 12; i++)
@@ -986,7 +1629,8 @@ int main(void)
         Rtest_save_png(app.window, shot);
         Rquit(0);
     }
-    while (Rwait_frame(-1.0)) {
+    Rset_frame_callback(on_frame, NULL);
+    while (Rwait_frame(app.gif_pid > 0 ? 0.05 : -1.0)) {
     }
     for (int i = 0; i < g_nthumbs; i++)
         if (g_thumbs[i].tex != R_INVALID_ID)
