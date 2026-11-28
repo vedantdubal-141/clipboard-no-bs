@@ -119,6 +119,7 @@ typedef struct {
 } UI;
 
 static UI app;
+static int g_daemon;
 static Thumb *g_thumbs;
 static int g_nthumbs;
 
@@ -378,6 +379,7 @@ static int load_entries(void)
         return 0;
     free_entries();
     char *list = daemon_cmd("LIST");
+    g_daemon = list != NULL;
     if (list) {
         char *save = NULL;
         for (char *line = strtok_r(list, "\n", &save); line;
@@ -392,8 +394,11 @@ static int load_entries(void)
         snprintf(path, n, "%s/index.tsv", app.dir);
         FILE *f = fopen(path, "r");
         free(path);
-        if (!f)
-            return 0;
+        if (!f) {
+            free(app.filtered);
+            app.filtered = calloc(1, sizeof *app.filtered);
+            return 1;
+        }
         char *line = NULL;
         size_t linecap = 0;
         while (getline(&line, &linecap, f) > 0)
@@ -984,6 +989,8 @@ static void update_header(void)
     default:
         h[0] = '\0';
     }
+    if (!g_daemon)
+        snprintf(h + strlen(h), sizeof h - strlen(h), "   ·   clipd off");
     Rlabel_set_text(app.header, h);
 }
 
