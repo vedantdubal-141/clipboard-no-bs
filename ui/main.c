@@ -829,12 +829,16 @@ static void spawn_holder(const char *mime, const char *data, size_t len)
     int fds[2];
     if (pipe(fds) != 0)
         return;
+    RNativeWindow native;
+    memset(&native, 0, sizeof native);
+    int on_wayland = Rwindow_get_native_handle(app.window, &native) &&
+                     native.system == R_WINDOW_SYSTEM_WAYLAND;
     pid_t p = fork();
     if (p == 0) {
         dup2(fds[0], 0);
         close(fds[0]);
         close(fds[1]);
-        if (getenv("WAYLAND_DISPLAY")) {
+        if (on_wayland) {
             const char *t =
                 !strcmp(mime, "text/plain") ? "text/plain;charset=utf-8" : mime;
             execlp("wl-copy", "wl-copy", "--type", t, (char *)NULL);
@@ -954,6 +958,27 @@ static void move_selection(int delta)
         sel = app.nf - 1;
     app.sel = sel;
     rebuild_rows();
+}
+
+/* The search field keeps the focus, so Up/Down would go to its caret:
+ * take them before any widget does, on the tabs that show a list. */
+static int on_window_event(Rid window, const REvent *ev, void *ud)
+{
+    (void)window;
+    (void)ud;
+    if (ev->type != R_EVENT_KEY_DOWN)
+        return 0;
+    if (app.tab != TAB_CLIP && app.tab != TAB_FAV)
+        return 0;
+    if (ev->key == R_KEY_DOWN) {
+        move_selection(1);
+        return 1;
+    }
+    if (ev->key == R_KEY_UP) {
+        move_selection(-1);
+        return 1;
+    }
+    return 0;
 }
 
 static void on_action(Rid sender, const char *action, void *user_data)
@@ -1652,6 +1677,7 @@ static void build_ui(void)
     Raction_bind("clip.pin", on_action, &app);
     Raction_bind("clip.copy", on_action, &app);
 
+    Rwindow_set_event_hook(app.window, on_window_event, NULL);
     Rwidget_focus(app.search);
     set_tab(TAB_CLIP);
 }
