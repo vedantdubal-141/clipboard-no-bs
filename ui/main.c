@@ -8,6 +8,8 @@
  */
 #include <Raven.h>
 
+#include "emoji_data.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
@@ -52,39 +54,44 @@ typedef enum {
     TAB_COUNT
 } Tab;
 
-static const char *const g_emoji[] = {
-    "\U0001F600", "\U0001F604", "\U0001F601", "\U0001F602", "\U0001F923",
-    "\U0001F60A", "\U0001F60D", "\U0001F618", "\U0001F60E", "\U0001F914",
-    "\U0001F634", "\U0001F622", "\U0001F62D", "\U0001F621", "\U0001F92F",
-    "\U0001F973", "\U0001F44D", "\U0001F44E", "\U0001F44F", "\U0001F64F",
-    "\U0001F4AA", "\U0001F440", "\u2764\uFE0F", "\U0001F9E1", "\U0001F49B",
-    "\U0001F49A", "\U0001F499", "\U0001F49C", "\U0001F5A4", "\U0001F525",
-    "\u2728", "\U0001F389", "\U0001F4AF", "\u2B50", "\U0001F308",
-    "\u2600\uFE0F", "\U0001F319", "\U0001F338", "\U0001F340", "\U0001F355",
-    "\U0001F37A", "\u2615", "\U0001F680", "\U0001F4A1", "\u2705",
-    "\u274C", "\u26A0\uFE0F", "\U0001F4BB"
-};
-
 static const char *const g_kaomoji[] = {
-    "(^_^)", "(^_^)v", "(\uFFE3\u25BD\uFFE3)", "(\u30FB\u2200\u30FB)",
-    "(\uFF3E\u25BD\uFF3E)", "(T_T)", "(>_<)", "(o_O)", "(*_*)", "(\u00AC_\u00AC)",
-    "\u00AF\\_(\u30C4)_/\u00AF", "\u30FD(\u2022\u203F\u2022)\u30CE",
-    "(\u256F\u00B0\u25A1\u00B0)\u256F\uFE35 \u253B\u2501\u253B",
-    "\u252C\u2500\u252C\u30CE( \u00BA _ \u00BA\u30CE)", "(\u0E07'\u0300-'\u0301)\u0E07",
-    "(\u3065\uFF61\u25D5\u203F\u203F\u25D5\uFF61)\u3065", "\u0295\u2022\u1D25\u2022\u0294",
-    "(\u2022_\u2022) ( \u2022_\u2022)>\u2310\u25A0\u2500\u25A0 (\u2310\u25A0_\u25A0)",
-    "(\u3063\u25D4\u25E1\u25D4)\u3063", "\u0CA0_\u0CA0", "(@_@)", "(^\u03C9^)",
-    "UwU", "OwO", "o/", "\\o", "\\(^-^)/", "(>\u203F\u25E0)\u270C",
-    "( \u0361\u00B0 \u035C\u0296 \u0361\u00B0)", "(\u25D5\u203F\u25D5\u273F)"
+    "(^_^)", "(^_^)v", "(￣▽￣)", "(・∀・)",
+    "(＾▽＾)", "(T_T)", "(>_<)", "(o_O)", "(*_*)", "(¬_¬)",
+    "¯\\_(ツ)_/¯", "ヽ(•‿•)ノ",
+    "(╯°□°)╯︵ ┻━┻",
+    "┬─┬ノ( º _ ºノ)", "(ง'̀-'́)ง",
+    "(づ｡◕‿‿◕｡)づ", "ʕ•ᴥ•ʔ",
+    "(•_•) ( •_•)>⌐■─■ (⌐■_■)",
+    "(っ◔◡◔)っ", "ಠ_ಠ", "(@_@)", "(^ω^)",
+    "UwU", "OwO", "o/", "\\o", "\\(^-^)/", "(>‿◠)✌",
+    "( ͡° ͜ʖ ͡°)", "(◕‿◕✿)",
+    "(°□°)", "(≧▽≦)", "(゜—゜)",
+    "( ˘ε˘ )", "(⌒‿⌒)", "(´▽`)",
+    "(｡◕‿◕｡)", "(　・∀・　)",
+    "(·ω·)", "(☞ᴥ☞)", "(✿◡✿)",
+    "(ò_ó)", "(ó_ò)", "(ò﹏ó)",
+    "(╯°□°）╯︵┻━┻",
+    "┻━┻ノ( º _ ºノ) ┻━┻",
+    "(づ｡▴‿▴｡)づ", "ง(งᴥง)ง",
+    "(ง ͡° ͜ʖ ͡°)ง",
+    "ඞ(ඞᴥඞ)ඞ", "ݒ(ݒᴥݒ)ݒ",
+    "(ᴥᴥ)", "ʕᴥʔ", "(´є`)",
+    "(っʖωʖっ)", "(´ᴗ`)",
+    "(⇀‿↼)", " ( ˆ ω ˆ ) ",
+    "(ง'̀-'́)ง", "(⌒⃒ε⃒)⌒",
+    "←(≧ᴥ≦)←", "(お･ω･お)",
+    "(つ｡◕‿◕｡)つ", "(ง•ᴥ•)ง",
+    "(≧▽≦)", "(≧Θ≦)",
+    "(´×ω×)",
 };
 
 static const char *const g_symbols[] = {
-    "\u2192", "\u2190", "\u2191", "\u2193", "\u2194", "\u21D2", "\u21D4",
-    "\u2713", "\u2717", "\u2605", "\u2606", "\u2665", "\u2666", "\u2663",
-    "\u2660", "\u2022", "\u2026", "\u00A9", "\u00AE", "\u2122", "\u20AC",
-    "\u00A3", "\u00A5", "\u00A2", "\u00B0", "\u00B1", "\u00D7", "\u00F7",
-    "\u2260", "\u2248", "\u2264", "\u2265", "\u221E", "\u221A", "\u2211",
-    "\u2206", "\u03A9", "\u00B5", "\u03C0", "\u00B6", "\u00A7", "\u2020"
+    "→", "←", "↑", "↓", "↔", "⇒", "⇔",
+    "✓", "✗", "★", "☆", "♥", "♦", "♣",
+    "♠", "•", "…", "©", "®", "™", "€",
+    "£", "¥", "¢", "°", "±", "×", "÷",
+    "≠", "≈", "≤", "≥", "∞", "√", "∑",
+    "∆", "Ω", "µ", "π", "¶", "§", "†"
 };
 
 typedef struct {
@@ -108,7 +115,8 @@ typedef struct {
     Tab tab;
     Rid tab_btn[TAB_COUNT];
     Rid search_row, clear_btn;
-    Rid clip_scroll, chip_scroll, chip_box;
+    Rid clip_scroll, chip_view, chip_scroll, chip_box, chip_pager, chip_page_label;
+    int chip_page;
     Rid gif_view, gif_search, gif_grid, gif_status, gif_panel, gif_source_input, gif_sources_box;
     GifItem *gifs;
     int ngifs;
@@ -969,10 +977,10 @@ static void update_header(void)
     char h[96];
     switch (app.tab) {
     case TAB_CLIP:
-        snprintf(h, sizeof h, "Clipboard history  \u00b7  %d", app.nf);
+        snprintf(h, sizeof h, "Clipboard history  ·  %d", app.nf);
         break;
     case TAB_FAV:
-        snprintf(h, sizeof h, "Favorites  \u00b7  %d", app.nf);
+        snprintf(h, sizeof h, "Favorites  ·  %d", app.nf);
         break;
     case TAB_EMOJI:
         snprintf(h, sizeof h, "Emoji");
@@ -997,9 +1005,6 @@ static void update_header(void)
 static const char *const *tab_items(int *count)
 {
     switch (app.tab) {
-    case TAB_EMOJI:
-        *count = COUNT(g_emoji);
-        return g_emoji;
     case TAB_KAOMOJI:
         *count = COUNT(g_kaomoji);
         return g_kaomoji;
@@ -1016,17 +1021,55 @@ static void on_chip_clicked(Rid button, void *ud)
 {
     (void)button;
     int idx = (int)(intptr_t)ud - 1;
-    int n;
-    const char *const *arr = tab_items(&n);
-    if (!arr || idx < 0 || idx >= n)
+    const char *text = NULL;
+    if (app.tab == TAB_EMOJI) {
+        if (idx >= 0 && idx < EMOJI_COUNT)
+            text = g_emoji[idx].emoji;
+    } else {
+        int n;
+        const char *const *arr = tab_items(&n);
+        if (arr && idx >= 0 && idx < n)
+            text = arr[idx];
+    }
+    if (!text)
         return;
-    spawn_holder("text/plain", arr[idx], strlen(arr[idx]));
+    spawn_holder("text/plain", text, strlen(text));
     Rquit(0);
 }
+
+#define CHIP_PAGE 120
 
 static void rebuild_chips(void)
 {
     Rwidget_clear_children(app.chip_box);
+    if (app.tab == TAB_EMOJI) {
+        int pages = (EMOJI_COUNT + CHIP_PAGE - 1) / CHIP_PAGE;
+        if (app.chip_page >= pages)
+            app.chip_page = pages - 1;
+        if (app.chip_page < 0)
+            app.chip_page = 0;
+        int first = app.chip_page * CHIP_PAGE;
+        int last = first + CHIP_PAGE;
+        if (last > EMOJI_COUNT)
+            last = EMOJI_COUNT;
+        for (int i = first; i < last; i++) {
+            Rid b = Rwidget_add_child(app.chip_box,
+                                      Rbutton_create(g_emoji[i].emoji));
+            Rbutton_set_style(b, R_BUTTON_FLAT);
+            Rbutton_set_clicked_callback(b, on_chip_clicked,
+                                         (void *)(intptr_t)(i + 1));
+        }
+        char lbl[160];
+        snprintf(lbl, sizeof lbl, "%s  ·  %d / %d",
+                 g_emoji[first].group < EMOJI_GROUP_COUNT
+                     ? g_emoji_groups[g_emoji[first].group]
+                     : "",
+                 app.chip_page + 1, pages);
+        Rlabel_set_text(app.chip_page_label, lbl);
+        Rwidget_set_visibility(app.chip_pager, R_VISIBLE);
+        return;
+    }
+    Rwidget_set_visibility(app.chip_pager, R_COLLAPSED);
     int n;
     const char *const *arr = tab_items(&n);
     for (int i = 0; arr && i < n; i++) {
@@ -1035,6 +1078,13 @@ static void rebuild_chips(void)
         Rbutton_set_clicked_callback(b, on_chip_clicked,
                                      (void *)(intptr_t)(i + 1));
     }
+}
+
+static void on_chip_page(Rid b, void *ud)
+{
+    (void)b;
+    app.chip_page += (int)(intptr_t)ud;
+    rebuild_chips();
 }
 
 /* ---------------------------------------------------------------- gif */
@@ -1317,7 +1367,7 @@ static void rebuild_gif_grid(void)
         Rwidget_set_size(img, 148, 104);
     }
     char st[64];
-    snprintf(st, sizeof st, "%d GIFs  \u00b7  click to copy", app.ngifs);
+    snprintf(st, sizeof st, "%d GIFs  ·  click to copy", app.ngifs);
     Rlabel_set_text(app.gif_status, st);
 }
 
@@ -1445,7 +1495,7 @@ static void set_tab(Tab t)
     int chips = (t == TAB_EMOJI || t == TAB_KAOMOJI || t == TAB_SYMBOLS);
     Rwidget_set_visibility(app.search_row, list ? R_VISIBLE : R_COLLAPSED);
     Rwidget_set_visibility(app.clip_scroll, list ? R_VISIBLE : R_COLLAPSED);
-    Rwidget_set_visibility(app.chip_scroll, chips ? R_VISIBLE : R_COLLAPSED);
+    Rwidget_set_visibility(app.chip_view, chips ? R_VISIBLE : R_COLLAPSED);
     Rwidget_set_visibility(app.gif_view, t == TAB_GIF ? R_VISIBLE : R_COLLAPSED);
     Rwidget_set_visibility(app.clear_btn, t == TAB_CLIP ? R_VISIBLE : R_COLLAPSED);
     if (chips)
@@ -1503,10 +1553,10 @@ static void build_ui(void)
     Rslot_set_halign(tabs, R_HALIGN_CENTER);
     tab_button(tabs, "paste", NULL, TAB_CLIP);
     tab_button(tabs, "heart", NULL, TAB_FAV);
-    tab_button(tabs, NULL, "\u263A", TAB_EMOJI);
+    tab_button(tabs, NULL, "☺", TAB_EMOJI);
     tab_button(tabs, NULL, "GIF", TAB_GIF);
     tab_button(tabs, NULL, ";-)", TAB_KAOMOJI);
-    tab_button(tabs, NULL, "\u03A9", TAB_SYMBOLS);
+    tab_button(tabs, NULL, "Ω", TAB_SYMBOLS);
 
     app.search_row = hbox(root, 10, 0);
     Rid top = app.search_row;
@@ -1548,7 +1598,18 @@ static void build_ui(void)
     app.listbox = Rwidget_add_child(app.scroll, Rwidget_create(R_WIDGET_VBOX));
     Rpanel_set_spacing(app.listbox, 8);
 
-    app.chip_scroll = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SCROLL_BOX));
+    app.chip_view = vbox(root, 8, 1);
+    app.chip_pager = hbox(app.chip_view, 8, 0);
+    Rid prev = Rwidget_add_child(app.chip_pager, Rbutton_create("<"));
+    Rbutton_set_style(prev, R_BUTTON_FLAT);
+    Rbutton_set_clicked_callback(prev, on_chip_page, (void *)(intptr_t)-1);
+    app.chip_page_label = label(app.chip_pager, "", 11, 0.6f);
+    Rslot_set_fill(app.chip_page_label, 1);
+    Rslot_set_halign(app.chip_page_label, R_HALIGN_CENTER);
+    Rid next = Rwidget_add_child(app.chip_pager, Rbutton_create(">"));
+    Rbutton_set_style(next, R_BUTTON_FLAT);
+    Rbutton_set_clicked_callback(next, on_chip_page, (void *)(intptr_t)1);
+    app.chip_scroll = Rwidget_add_child(app.chip_view, Rwidget_create(R_WIDGET_SCROLL_BOX));
     Rslot_set_fill(app.chip_scroll, 1);
     app.chip_box = Rwidget_add_child(app.chip_scroll, Rwidget_create(R_WIDGET_WRAP_BOX));
     Rpanel_set_spacing(app.chip_box, 8);
