@@ -32,6 +32,11 @@ image's own aspect ratio, Pin/Unpin and Copy, and Clear all.
 Copying hands the payload to a tiny holder (`wl-copy` on Wayland, `xclip` on
 X11) so the clipboard survives the picker closing.
 
+## Docs
+
+Full documentation lives in [doc/](doc/README.md): architecture, clipboard
+backends, the picker, build, WM integration, troubleshooting and roadmap.
+
 ## Build
 
 ```sh

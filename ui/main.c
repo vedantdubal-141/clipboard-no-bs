@@ -653,8 +653,10 @@ static float est_row_height(int fi)
 
 static void rebuild_rows(void);
 static void copy_selected(void);
-static void on_pin_clicked(Rid button, void *ud);
 static void toggle_pin(int fi);
+static void delete_entry(int fi);
+static int on_pin_event(Rid w, const REvent *ev, void *ud);
+static int on_delete_event(Rid w, const REvent *ev, void *ud);
 
 static int on_row_event(Rid w, const REvent *ev, void *ud)
 {
@@ -672,6 +674,22 @@ static int on_row_event(Rid w, const REvent *ev, void *ud)
         return 1;
     }
     return 0;
+}
+
+static Rid row_icon(Rid parent, const char *icon, float r, float g, float b,
+                    float a, RWidgetEventCallback cb, int fi)
+{
+    Rid box = Rwidget_add_child(parent, Rwidget_create(R_WIDGET_BORDER));
+    Rborder_set_corner_radius(box, 7, 7, 7, 7);
+    Rborder_set_padding(box, 5, 5, 5, 5);
+    Rborder_set_background(box, 1, 1, 1, 0.04f);
+    Rid im = Rwidget_add_child(box, Rwidget_create(R_WIDGET_IMAGE));
+    Rimage_set_texture(im, Ricon_get(icon));
+    Rimage_set_tint_color(im, r, g, b, a);
+    Rwidget_set_size(im, 13, 13);
+    Rwidget_set_event_callback(box, cb, (void *)(intptr_t)(fi + 1));
+    Rslot_set_valign(box, R_VALIGN_CENTER);
+    return box;
 }
 
 static void rebuild_rows(void)
@@ -761,20 +779,10 @@ static void rebuild_rows(void)
         Rid ml = label(right, meta, 11, 0.5f);
         Rslot_set_halign(right, R_HALIGN_RIGHT);
         Rslot_set_halign(ml, R_HALIGN_RIGHT);
-        if (selected) {
-            Rid chip = border(top, 100, 5);
-            Rborder_set_background(chip, 1, 1, 1, 0.10f);
-            Rslot_set_valign(chip, R_VALIGN_CENTER);
-            Rid hint = Rwidget_add_child(chip, Rlabel_create("Copy  ⏎"));
-            Rlabel_set_text_size(hint, 11);
-            Rwidget_set_opacity(hint, 0.75f);
-            Rid pb = Rwidget_add_child(top,
-                Rbutton_create(e->pinned ? "Unpin" : "Pin"));
-            Rbutton_set_style(pb, R_BUTTON_FLAT);
-            Rbutton_set_clicked_callback(pb, on_pin_clicked,
-                                         (void *)(intptr_t)(fi + 1));
-            Rslot_set_valign(pb, R_VALIGN_CENTER);
-        }
+        row_icon(top, "heart", 1.0f, e->pinned ? 0.35f : 1.0f,
+                 e->pinned ? 0.45f : 1.0f, e->pinned ? 1.0f : 0.35f,
+                 on_pin_event, fi);
+        row_icon(top, "delete", 1, 1, 1, 0.35f, on_delete_event, fi);
 
         if (selected && is_image(e->mime) && app.preview_tex != R_INVALID_ID) {
             int pw, ph;
@@ -903,10 +911,36 @@ static void toggle_pin(int fi)
     refresh_all();
 }
 
-static void on_pin_clicked(Rid button, void *ud)
+static void delete_entry(int fi)
 {
-    (void)button;
+    if (fi < 0 || fi >= app.nf)
+        return;
+    Entry *e = &app.entries[app.filtered[fi]];
+    char cmd[160];
+    snprintf(cmd, sizeof cmd, "DELETE %s", e->hash);
+    char *r = daemon_cmd(cmd);
+    if (!r)
+        return;
+    free(r);
+    refresh_all();
+}
+
+static int on_pin_event(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    if (ev->type != R_EVENT_MOUSE_DOWN || ev->button != R_MOUSE_LEFT)
+        return 0;
     toggle_pin((int)(intptr_t)ud - 1);
+    return 1;
+}
+
+static int on_delete_event(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    if (ev->type != R_EVENT_MOUSE_DOWN || ev->button != R_MOUSE_LEFT)
+        return 0;
+    delete_entry((int)(intptr_t)ud - 1);
+    return 1;
 }
 
 static int clear_armed;
@@ -1403,6 +1437,9 @@ static void gif_fetch_done(void)
     unlink(app.gif_file);
     char **urls = NULL;
     int n = json ? extract_gif_urls(json, &urls) : 0;
+    if (getenv("CLIP_DEBUG"))
+        fprintf(stderr, "gif: %d urls from source %d%s%s\n", n, app.gif_source,
+                n ? " first: " : "", n ? urls[0] : "");
     free(json);
     if (n == 0) {
         app.gif_source++;
@@ -1599,9 +1636,10 @@ static void build_ui(void)
 
     Rid pill = border(top, 100, 6);
     Rborder_set_background(pill, 1, 1, 1, 0.06f);
+    Rwidget_set_size(pill, -1, 32);
     Rid ph = hbox(pill, 6, 0);
     Rid pill_icon = Rwidget_add_child(ph, Rwidget_create(R_WIDGET_IMAGE));
-    Rimage_set_texture(pill_icon, Ricon_get("clipboard"));
+    Rimage_set_texture(pill_icon, Ricon_get("paste"));
     Rimage_set_tint_text(pill_icon, 1);
     Rwidget_set_size(pill_icon, 14, 14);
     Rslot_set_valign(pill_icon, R_VALIGN_CENTER);
@@ -1638,6 +1676,7 @@ static void build_ui(void)
     Rslot_set_fill(app.chip_scroll, 1);
     app.chip_box = Rwidget_add_child(app.chip_scroll, Rwidget_create(R_WIDGET_WRAP_BOX));
     Rpanel_set_spacing(app.chip_box, 8);
+    Rslot_set_padding(app.chip_box, 4, 8, 4, 4);
 
     app.gif_view = vbox(root, 8, 1);
     Rid gh = hbox(app.gif_view, 8, 0);
