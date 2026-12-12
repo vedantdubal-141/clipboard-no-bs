@@ -338,6 +338,8 @@ static int x11_dispatch(ClipBackend *b, int readable)
 {
     (void)readable;
     X11 *x = (X11 *)b;
+    if (xcb_connection_has_error(x->c))
+        return -1;
     xcb_generic_event_t *ev;
     while ((ev = xcb_poll_for_event(x->c))) {
         handle(x, ev);
