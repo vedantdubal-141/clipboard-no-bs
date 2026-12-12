@@ -419,6 +419,143 @@ static int load_entries(void)
     return 1;
 }
 
+/* ---------------------------------------------------------------- saved */
+
+/* Favorites kept by the picker itself (pinned clipboard entries are the
+ * daemon's). One line per entry: "t<TAB>text" or "g<TAB>gif url". */
+typedef struct {
+    int kind; /* 0 text, 1 gif */
+    char *payload;
+    Rid tex; /* runtime only */
+} Fav;
+
+static Fav *g_favs;
+static int g_nfavs;
+static int g_favs_loaded;
+
+static char *fav_path(void)
+{
+    if (!app.dir)
+        return NULL;
+    size_t n = strlen(app.dir) + 16;
+    char *p = malloc(n);
+    if (p)
+        snprintf(p, n, "%s/favorites.tsv", app.dir);
+    return p;
+}
+
+static void fav_load(void)
+{
+    if (g_favs_loaded)
+        return;
+    g_favs_loaded = 1;
+    char *path = fav_path();
+    FILE *f = path ? fopen(path, "r") : NULL;
+    free(path);
+    if (!f)
+        return;
+    char *line = NULL;
+    size_t cap = 0;
+    while (getline(&line, &cap, f) > 0) {
+        char *tab = strchr(line, '\t');
+        if (!tab || (line[0] != 't' && line[0] != 'g'))
+            continue;
+        char *end = strpbrk(tab + 1, "\r\n");
+        if (end)
+            *end = '\0';
+        Fav *nf = realloc(g_favs, (g_nfavs + 1) * sizeof *nf);
+        if (!nf)
+            break;
+        g_favs = nf;
+        g_favs[g_nfavs].kind = line[0] == 'g';
+        g_favs[g_nfavs].payload = strdup(tab + 1);
+        g_favs[g_nfavs].tex = R_INVALID_ID;
+        g_nfavs++;
+    }
+    free(line);
+    fclose(f);
+}
+
+static void fav_save(void)
+{
+    char *path = fav_path();
+    if (!path)
+        return;
+    size_t n = strlen(path) + 8;
+    char *tmp = malloc(n);
+    if (!tmp) {
+        free(path);
+        return;
+    }
+    snprintf(tmp, n, "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (f) {
+        for (int i = 0; i < g_nfavs; i++)
+            fprintf(f, "%c\t%s\n", g_favs[i].kind ? 'g' : 't',
+                    g_favs[i].payload);
+        fclose(f);
+        rename(tmp, path);
+    }
+    free(tmp);
+    free(path);
+}
+
+static int fav_find(int kind, const char *payload)
+{
+    fav_load();
+    for (int i = 0; i < g_nfavs; i++)
+        if (g_favs[i].kind == kind && !strcmp(g_favs[i].payload, payload))
+            return i;
+    return -1;
+}
+
+static void fav_toggle(int kind, const char *payload)
+{
+    int i = fav_find(kind, payload);
+    if (i >= 0) {
+        free(g_favs[i].payload);
+        memmove(&g_favs[i], &g_favs[i + 1],
+                (g_nfavs - i - 1) * sizeof *g_favs);
+        g_nfavs--;
+    } else {
+        Fav *nf = realloc(g_favs, (g_nfavs + 1) * sizeof *nf);
+        if (!nf)
+            return;
+        g_favs = nf;
+        g_favs[g_nfavs].kind = kind;
+        g_favs[g_nfavs].payload = strdup(payload);
+        g_favs[g_nfavs].tex = R_INVALID_ID;
+        g_nfavs++;
+    }
+    fav_save();
+}
+
+/* A press held longer than this becomes a long press (add/remove saved). */
+#define LONG_PRESS 0.5
+
+static int g_press_ctx = -1;
+static int g_press_idx = -1;
+static double g_press_time;
+
+/* 1 on a long press release, 0 otherwise. ctx tells the sources apart. */
+static int press_track(int ctx, int idx, const REvent *ev)
+{
+    if (ev->type == R_EVENT_MOUSE_DOWN && ev->button == R_MOUSE_LEFT) {
+        g_press_ctx = ctx;
+        g_press_idx = idx;
+        g_press_time = Rget_time();
+        return 0;
+    }
+    if (ev->type == R_EVENT_MOUSE_UP && ev->button == R_MOUSE_LEFT) {
+        int lp = (g_press_ctx == ctx && g_press_idx == idx &&
+                  Rget_time() - g_press_time > LONG_PRESS);
+        g_press_ctx = -1;
+        g_press_idx = -1;
+        return lp;
+    }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- thumbs */
 
 static int run_cmd(char *const argv[])
@@ -652,7 +789,10 @@ static float est_row_height(int fi)
 }
 
 static void rebuild_rows(void);
+static void rebuild_chips(void);
 static void copy_selected(void);
+static int on_fav_event(Rid w, const REvent *ev, void *ud);
+static void on_fav_clicked(Rid button, void *ud);
 static void toggle_pin(int fi);
 static void delete_entry(int fi);
 static int on_pin_event(Rid w, const REvent *ev, void *ud);
@@ -779,10 +919,12 @@ static void rebuild_rows(void)
         Rid ml = label(right, meta, 11, 0.5f);
         Rslot_set_halign(right, R_HALIGN_RIGHT);
         Rslot_set_halign(ml, R_HALIGN_RIGHT);
-        row_icon(top, "heart", 1.0f, e->pinned ? 0.35f : 1.0f,
-                 e->pinned ? 0.45f : 1.0f, e->pinned ? 1.0f : 0.35f,
-                 on_pin_event, fi);
-        row_icon(top, "delete", 1, 1, 1, 0.35f, on_delete_event, fi);
+        Rid pin = row_icon(top, "heart", 1.0f, e->pinned ? 0.35f : 1.0f,
+                           e->pinned ? 0.45f : 1.0f, e->pinned ? 1.0f : 0.6f,
+                           on_pin_event, fi);
+        Rwidget_set_tooltip(pin, e->pinned ? "Unpin" : "Pin to favorites");
+        Rid del = row_icon(top, "delete", 1, 1, 1, 0.55f, on_delete_event, fi);
+        Rwidget_set_tooltip(del, "Delete");
 
         if (selected && is_image(e->mime) && app.preview_tex != R_INVALID_ID) {
             int pw, ph;
@@ -808,6 +950,43 @@ static void rebuild_rows(void)
                 Rlabel_set_text_size(pv, 13);
                 Rwidget_set_opacity(pv, 0.75f);
                 free(text);
+            }
+        }
+    }
+
+    if (app.tab == TAB_FAV) {
+        fav_load();
+        if (g_nfavs > 0) {
+            Rid ttl = Rwidget_add_child(app.listbox, Rlabel_create("Saved"));
+            Rlabel_set_text_size(ttl, 12);
+            Rwidget_set_opacity(ttl, 0.6f);
+            Rid wrap = Rwidget_add_child(app.listbox,
+                                         Rwidget_create(R_WIDGET_WRAP_BOX));
+            Rpanel_set_spacing(wrap, 8);
+            for (int i = 0; i < g_nfavs; i++) {
+                if (g_favs[i].kind == 0) {
+                    Rid b = Rwidget_add_child(wrap,
+                                              Rbutton_create(g_favs[i].payload));
+                    Rbutton_set_style(b, R_BUTTON_FLAT);
+                    Rbutton_set_clicked_callback(b, on_fav_clicked,
+                                                 (void *)(intptr_t)(i + 1));
+                    Rwidget_set_event_callback(b, on_fav_event,
+                                               (void *)(intptr_t)(i + 1));
+                } else {
+                    Rid card = border(wrap, 10, 4);
+                    Rborder_set_background(card, 1, 1, 1, 0.05f);
+                    Rwidget_set_event_callback(card, on_fav_event,
+                                               (void *)(intptr_t)(i + 1));
+                    Rid img = Rwidget_add_child(card,
+                                                Rwidget_create(R_WIDGET_IMAGE));
+                    if (g_favs[i].tex == R_INVALID_ID)
+                        g_favs[i].tex =
+                            Rtexture_create_from_url_async(g_favs[i].payload);
+                    Rimage_set_texture(img, g_favs[i].tex);
+                    Rimage_set_stretch(img, R_STRETCH_COVER);
+                    Rimage_set_corner_radius(img, 7);
+                    Rwidget_set_size(img, 148, 104);
+                }
             }
         }
     }
@@ -1076,6 +1255,29 @@ static const char *const *tab_items(int *count)
     }
 }
 
+static const char *chip_text(int idx)
+{
+    if (app.tab == TAB_EMOJI)
+        return (idx >= 0 && idx < EMOJI_COUNT) ? g_emoji[idx].emoji : NULL;
+    int n;
+    const char *const *arr = tab_items(&n);
+    return (arr && idx >= 0 && idx < n) ? arr[idx] : NULL;
+}
+
+static int on_chip_event(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    int idx = (int)(intptr_t)ud - 1;
+    if (!press_track(0, idx, ev))
+        return 0;
+    const char *text = chip_text(idx);
+    if (text) {
+        fav_toggle(0, text);
+        rebuild_chips();
+    }
+    return 1;
+}
+
 static void on_chip_clicked(Rid button, void *ud)
 {
     (void)button;
@@ -1114,9 +1316,13 @@ static void rebuild_chips(void)
         for (int i = first; i < last; i++) {
             Rid b = Rwidget_add_child(app.chip_box,
                                       Rbutton_create(g_emoji[i].emoji));
-            Rbutton_set_style(b, R_BUTTON_FLAT);
+            Rbutton_set_style(b, fav_find(0, g_emoji[i].emoji) >= 0
+                                     ? R_BUTTON_PRIMARY
+                                     : R_BUTTON_FLAT);
             Rbutton_set_clicked_callback(b, on_chip_clicked,
                                          (void *)(intptr_t)(i + 1));
+            Rwidget_set_event_callback(b, on_chip_event,
+                                       (void *)(intptr_t)(i + 1));
         }
         char lbl[160];
         snprintf(lbl, sizeof lbl, "%s  ·  %d / %d",
@@ -1133,9 +1339,12 @@ static void rebuild_chips(void)
     const char *const *arr = tab_items(&n);
     for (int i = 0; arr && i < n; i++) {
         Rid b = Rwidget_add_child(app.chip_box, Rbutton_create(arr[i]));
-        Rbutton_set_style(b, R_BUTTON_FLAT);
+        Rbutton_set_style(b, fav_find(0, arr[i]) >= 0 ? R_BUTTON_PRIMARY
+                                                      : R_BUTTON_FLAT);
         Rbutton_set_clicked_callback(b, on_chip_clicked,
                                      (void *)(intptr_t)(i + 1));
+        Rwidget_set_event_callback(b, on_chip_event,
+                                   (void *)(intptr_t)(i + 1));
     }
 }
 
@@ -1397,16 +1606,55 @@ static void copy_gif(const char *url)
     Rquit(0);
 }
 
-static int on_gif_click(Rid w, const REvent *ev, void *ud)
+static void on_fav_clicked(Rid button, void *ud)
+{
+    (void)button;
+    int idx = (int)(intptr_t)ud - 1;
+    if (idx < 0 || idx >= g_nfavs)
+        return;
+    if (g_favs[idx].kind == 0)
+        spawn_holder("text/plain", g_favs[idx].payload,
+                     strlen(g_favs[idx].payload));
+    else
+        copy_gif(g_favs[idx].payload);
+    Rquit(0);
+}
+
+static int on_fav_event(Rid w, const REvent *ev, void *ud)
 {
     (void)w;
     int idx = (int)(intptr_t)ud - 1;
-    if (ev->type != R_EVENT_MOUSE_DOWN || ev->button != R_MOUSE_LEFT)
+    if (idx < 0 || idx >= g_nfavs)
         return 0;
+    if (press_track(2, idx, ev)) {
+        fav_toggle(g_favs[idx].kind, g_favs[idx].payload);
+        rebuild_rows();
+        return 1;
+    }
+    if (ev->type == R_EVENT_MOUSE_UP && ev->button == R_MOUSE_LEFT &&
+        g_favs[idx].kind == 1) {
+        copy_gif(g_favs[idx].payload);
+        return 1;
+    }
+    return 0;
+}
+
+static int on_gif_event(Rid w, const REvent *ev, void *ud)
+{
+    (void)w;
+    int idx = (int)(intptr_t)ud - 1;
     if (idx < 0 || idx >= app.ngifs)
         return 0;
-    copy_gif(app.gifs[idx].url);
-    return 1;
+    if (press_track(1, idx, ev)) {
+        fav_toggle(1, app.gifs[idx].url);
+        rebuild_gif_grid();
+        return 1;
+    }
+    if (ev->type == R_EVENT_MOUSE_UP && ev->button == R_MOUSE_LEFT) {
+        copy_gif(app.gifs[idx].url);
+        return 1;
+    }
+    return 0;
 }
 
 static void rebuild_gif_grid(void)
@@ -1415,7 +1663,9 @@ static void rebuild_gif_grid(void)
     for (int i = 0; i < app.ngifs; i++) {
         Rid card = border(app.gif_grid, 10, 4);
         Rborder_set_background(card, 1, 1, 1, 0.05f);
-        Rwidget_set_event_callback(card, on_gif_click,
+        if (fav_find(1, app.gifs[i].url) >= 0)
+            Rborder_set_background(card, 0.95f, 0.45f, 0.6f, 0.28f);
+        Rwidget_set_event_callback(card, on_gif_event,
                                    (void *)(intptr_t)(i + 1));
         Rid img = Rwidget_add_child(card, Rwidget_create(R_WIDGET_IMAGE));
         if (app.gifs[i].tex == R_INVALID_ID)
