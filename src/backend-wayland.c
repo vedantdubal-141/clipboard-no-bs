@@ -290,7 +290,12 @@ static int wl_dispatch(ClipBackend *b, int readable)
     } else if (wl_display_dispatch_pending(w->dpy) < 0) {
         return -1;
     }
-    wl_display_flush(w->dpy);
+    /* a compositor that went away leaves poll() readable forever: without
+     * this the loop would spin at 100% of a core until the session ends */
+    if (wl_display_get_error(w->dpy))
+        return -1;
+    if (wl_display_flush(w->dpy) < 0 && errno != EAGAIN)
+        return -1;
     return 0;
 }
 static void wl_destroy(ClipBackend *b)

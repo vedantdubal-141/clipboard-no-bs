@@ -1,7 +1,9 @@
 #include "backend.h"
 #include "store.h"
 
+#include <errno.h>
 #include <poll.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +49,10 @@ static int write_all(int fd, const char *buf, size_t len)
     return 1;
 }
 
+static dev_t g_sock_dev;
+static ino_t g_sock_ino;
+
+/* -2 when another clipd already answers on this socket */
 static int socket_open(const char *path)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -56,11 +62,29 @@ static int socket_open(const char *path)
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
     snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
+
+    /* a live daemon keeps its socket: do not steal it (two daemons on one
+     * store fight over the index, and the one that exits unlinks the other) */
+    int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+    int alive = probe >= 0 &&
+                connect(probe, (struct sockaddr *)&addr, sizeof addr) == 0;
+    if (probe >= 0)
+        close(probe);
+    if (alive) {
+        close(fd);
+        return -2;
+    }
+
     unlink(path);
     if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
         listen(fd, 8) != 0) {
         close(fd);
         return -1;
+    }
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        g_sock_dev = st.st_dev;
+        g_sock_ino = st.st_ino;
     }
     return fd;
 }
@@ -162,6 +186,14 @@ int main(int argc, char **argv)
     if (sockpath)
         sprintf(sockpath, "%s/clip.sock", dir);
     int srv = sockpath ? socket_open(sockpath) : -1;
+    if (srv == -2) {
+        fprintf(stderr, "clipd: already running on %s\n", sockpath);
+        b->destroy(b);
+        clip_store_close(store);
+        free(sockpath);
+        free(def);
+        return 0;
+    }
     if (srv < 0)
         fprintf(stderr, "clipd: control socket unavailable\n");
 
@@ -178,19 +210,36 @@ int main(int argc, char **argv)
         struct pollfd fds[2] = {{.fd = bfd, .events = POLLIN},
                                {.fd = srv, .events = POLLIN}};
         int r = poll(fds, srv >= 0 ? 2 : 1, 500);
-        if (r < 0)
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
             break;
-        if (b->dispatch(b, (fds[0].revents & POLLIN) != 0) != 0) {
+        }
+        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            fprintf(stderr, "clipd: display connection lost\n");
             status = 1;
             break;
         }
-        if (srv >= 0 && (fds[1].revents & POLLIN))
+        if (b->dispatch(b, (fds[0].revents & POLLIN) != 0) != 0) {
+            fprintf(stderr, "clipd: display connection lost\n");
+            status = 1;
+            break;
+        }
+        if (srv >= 0 && (fds[1].revents & POLLIN)) {
             handle_client(srv, store);
+        } else if (srv >= 0 &&
+                   (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            close(srv);
+            srv = -1;
+        }
     }
 
     if (srv >= 0) {
         close(srv);
-        unlink(sockpath);
+        struct stat st;
+        if (stat(sockpath, &st) == 0 && st.st_dev == g_sock_dev &&
+            st.st_ino == g_sock_ino)
+            unlink(sockpath);
     }
     free(sockpath);
     b->destroy(b);
