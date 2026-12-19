@@ -53,9 +53,11 @@ make            # clipd -> build/clipd
 cd ui && make   # clip-ui (Raven SDK in ../raven-sdk)
 ```
 
-Dependencies: `gcc`, `libwayland`, `xcb`, `xcb-xfixes`, `libx11` (for the
-Raven SDK), `wayland-scanner`, `wl-clipboard`/`xclip` for copying back,
-ImageMagick for thumbnails and image dimensions.
+Dependencies: `gcc`, `make`, `pkg-config`, `libwayland`, `wayland-protocols`,
+`libxcb`, `libxcb-xfixes`, `libx11`, `wayland-scanner`, `wl-clipboard`/`xclip`
+for copying back, ImageMagick for thumbnails and image dimensions, and a
+Vulkan loader + GPU driver (Raven renders with Vulkan). The Raven SDK is
+vendored in `raven-sdk/gnu-static/`, so no download is needed.
 
 ## Run
 

@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -124,6 +125,7 @@ typedef struct {
     char gif_query[128];
     char gif_file[256];
     pid_t gif_pid;
+    pid_t copy_pid;   /* async GIF download for copying */
 } UI;
 
 static UI app;
@@ -1585,25 +1587,72 @@ static int extract_gif_urls(const char *json, char ***out)
 
 static void rebuild_gif_grid(void);
 
-static void copy_gif(const char *url)
+/* The child reads the file itself: no blocking write in the UI thread and
+ * no SIGPIPE when a clipboard holder exits early. */
+static void spawn_holder_file(const char *mime, const char *path)
 {
-    char path[256];
-    snprintf(path, sizeof path, "/tmp/clip-gif-%d.gif", (int)getpid());
+    RNativeWindow native;
+    memset(&native, 0, sizeof native);
+    int on_wayland = Rwindow_get_native_handle(app.window, &native) &&
+                     native.system == R_WINDOW_SYSTEM_WAYLAND;
     pid_t p = fork();
     if (p == 0) {
-        execlp("curl", "curl", "-sSL", "--max-time", "15", "-o", path, url,
-               (char *)NULL);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0)
+            _exit(127);
+        dup2(fd, 0);
+        close(fd);
+        unlink(path); /* the descriptor stays valid for the child */
+        if (on_wayland) {
+            const char *t =
+                !strcmp(mime, "text/plain") ? "text/plain;charset=utf-8" : mime;
+            execlp("wl-copy", "wl-copy", "--type", t, (char *)NULL);
+        } else {
+            const char *t = !strcmp(mime, "text/plain") ? "UTF8_STRING" : mime;
+            execlp("xclip", "xclip", "-selection", "clipboard", "-t", t, "-i",
+                   (char *)NULL);
+        }
         _exit(127);
     }
-    if (p > 0)
-        waitpid(p, NULL, 0);
-    size_t len = 0;
-    char *data = read_file(path, 32 * 1024 * 1024, &len);
-    unlink(path);
-    if (data)
-        spawn_holder("image/gif", data, len);
-    free(data);
+}
+
+static char g_copy_path[256];
+
+static void copy_gif_done(void)
+{
+    int st = 0;
+    waitpid(app.copy_pid, &st, 0);
+    app.copy_pid = -1;
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        Rlabel_set_text(app.gif_status, "Download failed");
+        return;
+    }
+    spawn_holder_file("image/gif", g_copy_path);
     Rquit(0);
+}
+
+/* Download off the UI thread: a blocking curl in the click handler froze
+ * the whole window; writing a multi-MB GIF into a pipe could raise SIGPIPE. */
+static void copy_gif(const char *url)
+{
+    if (app.copy_pid > 0)
+        return;
+    snprintf(g_copy_path, sizeof g_copy_path, "/tmp/clip-gif-%d-copy.gif",
+             (int)getpid());
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    char *argv[] = {"curl", "-sSL", "--max-time", "15", "-o", g_copy_path,
+                    (char *)url, NULL};
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, "curl", &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc != 0) {
+        Rlabel_set_text(app.gif_status, "curl is not installed");
+        return;
+    }
+    app.copy_pid = pid;
+    Rlabel_set_text(app.gif_status, "Copying GIF...");
 }
 
 static void on_fav_clicked(Rid button, void *ud)
@@ -1612,12 +1661,13 @@ static void on_fav_clicked(Rid button, void *ud)
     int idx = (int)(intptr_t)ud - 1;
     if (idx < 0 || idx >= g_nfavs)
         return;
-    if (g_favs[idx].kind == 0)
+    if (g_favs[idx].kind == 0) {
         spawn_holder("text/plain", g_favs[idx].payload,
                      strlen(g_favs[idx].payload));
-    else
+        Rquit(0);
+    } else {
         copy_gif(g_favs[idx].payload);
-    Rquit(0);
+    }
 }
 
 static int on_fav_event(Rid w, const REvent *ev, void *ud)
@@ -1717,6 +1767,13 @@ static void on_frame(double dt, void *ud)
 {
     (void)dt;
     (void)ud;
+    if (app.copy_pid > 0) {
+        int st;
+        pid_t r = waitpid(app.copy_pid, &st, WNOHANG);
+        if (r == app.copy_pid)
+            copy_gif_done();
+        return;
+    }
     if (app.gif_pid <= 0)
         return;
     int st;
@@ -1973,6 +2030,7 @@ static void build_ui(void)
 
 int main(void)
 {
+    signal(SIGPIPE, SIG_IGN);
     if (!Rinit(R_BACKEND_DEFAULT))
         return 1;
     const char *theme = getenv("CLIP_UI_THEME");
@@ -1980,6 +2038,8 @@ int main(void)
                                                  : R_THEME_GLASS_DARK);
     app.preview_tex = R_INVALID_ID;
     app.pending_tex = R_INVALID_ID;
+    app.gif_pid = -1;
+    app.copy_pid = -1;
     app.sel = 0;
     if (!load_entries()) {
         fprintf(stderr, "clip-ui: no clipboard store found\n");
@@ -1998,6 +2058,9 @@ int main(void)
     const char *query = getenv("CLIP_UI_QUERY");
     if (query)
         gif_search(query);
+    const char *copy = getenv("CLIP_UI_COPY_GIF");
+    if (copy)
+        copy_gif(copy);
     const char *sel = getenv("CLIP_UI_SEL");
     if (sel) {
         app.sel = atoi(sel);
@@ -2013,7 +2076,7 @@ int main(void)
         Rquit(0);
     }
     Rset_frame_callback(on_frame, NULL);
-    while (Rwait_frame(app.gif_pid > 0 ? 0.05 : -1.0)) {
+    while (Rwait_frame((app.gif_pid > 0 || app.copy_pid > 0) ? 0.05 : -1.0)) {
     }
     for (int i = 0; i < g_nthumbs; i++)
         if (g_thumbs[i].tex != R_INVALID_ID)

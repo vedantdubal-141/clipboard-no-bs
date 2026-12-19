@@ -1,7 +1,5 @@
 build/
 ui/clip-ui
-raven-sdk/
 Raven/
-RavenSDKInstaller
 *.o
 ui/clip-ui-static
