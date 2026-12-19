@@ -37,6 +37,15 @@ X11) so the clipboard survives the picker closing.
 Full documentation lives in [doc/](doc/README.md): architecture, clipboard
 backends, the picker, build, WM integration, troubleshooting and roadmap.
 
+## Install
+
+```sh
+./install.sh     # deps, build, install to ~/.local/bin, wire the WM keybind
+```
+
+Works on Arch, Debian/Ubuntu, Fedora and openSUSE; wires niri, Hyprland,
+mango, sway, i3, awesome, openbox and bspwm. See [doc/build.md](doc/build.md).
+
 ## Build
 
 ```sh

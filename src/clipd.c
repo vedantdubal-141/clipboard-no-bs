@@ -166,7 +166,14 @@ int main(int argc, char **argv)
     }
 
     const char *forced = getenv("CLIP_BACKEND");
-    int use_x11 = forced ? !strcmp(forced, "x11") : !getenv("WAYLAND_DISPLAY");
+    const char *session = getenv("XDG_SESSION_TYPE");
+    int use_x11;
+    if (forced)
+        use_x11 = !strcmp(forced, "x11");
+    else if (session && *session)
+        use_x11 = strcmp(session, "wayland") != 0;
+    else
+        use_x11 = !getenv("WAYLAND_DISPLAY");
     ClipBackend *b = use_x11 ? clip_backend_x11(on_data, store)
                             : clip_backend_wayland(on_data, store);
     if (!b) {
