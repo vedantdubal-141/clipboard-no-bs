@@ -41,4 +41,9 @@ char *clip_store_list(ClipStore *s);
 /* Removes every entry (and blob), except the pinned ones when keep_pinned. */
 void clip_store_clear(ClipStore *s, int keep_pinned);
 
+/* Removes entries older than the given TTLs in seconds (0 = never expire).
+ * Returns the number of entries removed. */
+int clip_store_expire(ClipStore *s, int64_t unpinned_ttl_sec,
+                      int64_t pinned_ttl_sec);
+
 #endif

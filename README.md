@@ -1,86 +1,115 @@
-# clip
 
-A clipboard manager with the same philosophy as [wall-carousel](../wall-carousel):
+
+### what is it ?
+
+A clipboard manager with the super minimal philosophy 
 small C programs, no desktop-environment dependency, the same behaviour on
 X11 and Wayland, and a picker that looks good without a 500 MB framework.
 
-```
-clipd              daemon: watches the clipboard, keeps the history
-clip-ui            picker: search, preview, pin, copy back (Raven UI)
-```
 
-## How it works
+## why is it here ?
+In my half decade of using linux, and my dad's 20 year of using linux, i never seen complete complete clipboard manager..
+KDE has one (`Klipper`) but it's DE dependent, same with Gnome (`gnome-clipboard-daemon` and `gpaste`), the same with xfce (`xfce4-clipman`)... there are others like (`copyq`) but they are heavy, for Gnome wayland it needs shell extenions, there is `Copyous,Pano,Clipboard History`, they are gnome dependent , some are unmaintained and lack modern features..
 
-`clipd` is a small daemon with no GUI:
+Now there are good ones like ` cliphist` BUT It's wayland only..
 
-* **Wayland**: speaks `ext-data-control-v1` itself (libwayland, the protocol
-  XML is in `protocols/`). Works on niri, Hyprland, Sway, River, wlroots and
-  anything else exposing data-control. GNOME refuses background clipboard
-  access by design, so no daemon can work there without an extension.
-* **X11**: a plain XCB window with XFIXES selection events, reading TARGETS,
-  UTF8_STRING, image/png and INCR transfers. No `xclip`/`clipnotify` needed.
-* Everything is stored under `~/.local/share/clip` (override: `CLIP_DIR`):
-  `index.tsv` (newest first) and `blobs/<sha256>` for the payloads.
-  Deduplicated by content, capped at 1000 entries / 512 MB, pinned entries
-  are never pruned.
-* A control socket at `$CLIP_DIR/clip.sock` for the picker:
-  `LIST`, `PIN <hash> <0|1>`, `DELETE <hash>`, `CLEAR` (keeps pinned).
+I need a clipboard manager that works on both X11 and Wayland.. and it should be lightweight.. and it should have a picker that looks good without a 500 MB framework. (Cough cough `Quickshell V4`)
 
-`clip-ui` is a Raven window (GTK-free, Vulkan): a search field, a thumbnail
-list, an expanded preview of the selected entry whose size follows the
-image's own aspect ratio, Pin/Unpin and Copy, and Clear all.
-Copying hands the payload to a tiny holder (`wl-copy` on Wayland, `xclip` on
-X11) so the clipboard survives the picker closing.
+And it should have features like:
+
+- Images support
+- GIF support
+- Emojis support
+- Auto paste after copying via wtype/xdotool
+- Has emotications OwO
+- looks decent
+- Truely DE agnostic (Niri( wayland / Smithay ),Awesome(x11) , bspwm(x11), Hyprland (Aquamarine), kDE(wayland/x11),xfce(x11, experimental wayland), mate(x11), cinneman(x11,experimental wayland)) Etc, as someone who switchs DE a lot , tries new and experimental things i don't want my basic necessity to break   
+
+
+## Screenshots
+
+| Clipboard | Favorites | Emoji |
+| :---: | :---: | :---: |
+| ![Clipboard](public-doc/images/01-clipboard.png) | ![Favorites](public-doc/images/02-favorites.png) | ![Emoji](public-doc/images/03-emoji.png) |
+
+| Kaomoji | Symbols | Settings |
+| :---: | :---: | :---: |
+| ![Kaomoji](public-doc/images/04-kaomoji.png) | ![Symbols](public-doc/images/05-symbols.png) | ![Settings](public-doc/images/06-settings.png) |
 
 ## Docs
 
-Full documentation lives in [doc/](doc/README.md): architecture, clipboard
-backends, the picker, build, WM integration, troubleshooting and roadmap.
+- [Installation Guide](public-doc/installation.md)
+- [Uninstallation Guide](public-doc/uninstallation.md)
+- [Technical Details](public-doc/technical-details.md)
+- [Release Roadmap / TODO](doc/TODO.md)
+- [License](LICENSE) — Dual-licensed: **`AGPL-3.0-or-later`** ([full text](LICENSE-AGPL-3.0)) OR **`McRae General Public License v4.r53`** ([full text](LICENSE-MCRAE)); packages ship under `AGPL-3.0-or-later`.
 
-## Install
+## Configuration Options 
+``~/.config/clip/config.conf``
 
+
+```ini
+ui_scale=1.0                  # overall UI scale on top of monitor scale (0.5 .. 2.5); also Ctrl+= / Ctrl+- / Ctrl+0
+font_scale=1.0                # text scale multiplier (0.5 .. 2.5; font_size=PX also accepted as PX/13)
+window_width=760              # logical width before ui_scale (480 .. 1920)
+window_height=620             # logical height before ui_scale (360 .. 1440)
+theme=glass-dark              # glass-dark, glass-light, dark, light, high-contrast-dark, high-contrast-light
+max_rows=60                   # max clipboard rows shown (10 .. 500)
+auto_paste=0                  # paste after copying via wtype/xdotool (0 = off, 1 = on)
+capture_primary=0             # capture PRIMARY middle-click selection in clipd (0 = off, 1 = on; live-reloaded)
+auto_clear_unpinned_hours=0   # TTL in hours for unpinned entries (0 = never expire, 0 .. 87600; live-reloaded)
+auto_clear_pinned_hours=0     # TTL in hours for pinned entries (0 = never expire, 0 .. 87600; live-reloaded)
+```
+
+*(Note: `font_size=PX` is accepted on load as a shorthand for `font_scale = PX / 13.0`, and `CLIP_UI_THEME` env var overrides `theme` when set. Other config files: `~/.config/clip/gif-sources.conf` for GIF search URL templates.)*
+
+
+`~/.config/clip/gif-sources.conf`
+```ini
+# A plain text file with one URL template per line.
+# Use %s as the placeholder for the search term.
+https://giphy.com/search/%s
+https://tenor.com/search/%s-gifs
+```
+
+*(You can add, remove, or reorder sources directly from the GIF tab `...` menu or the Settings tab.)*
+
+### Requirements (Wayland and X11)
+
+Runtime dependencies:
+- **Wayland copy back**: `wl-clipboard` (`wl-copy`)
+- **X11 copy back**: `xclip`
+- **Image thumbnails & dimensions**: `imagemagick`
+- **GIF tab search & download**: `curl`
+- **Vulkan loader + GPU driver**: `vulkan-icd-loader` + driver (see below)
+- **Optional auto-paste** (`auto_paste=1`): `wtype` (Wayland), `xdotool` (X11)
+
+Arch example:
 ```sh
-./install.sh     # deps, build, install to ~/.local/bin, wire the WM keybind
+sudo pacman -S wl-clipboard xclip imagemagick curl vulkan-icd-loader
+# Optional for auto_paste=1:
+sudo pacman -S wtype xdotool
 ```
 
-Works on Arch, Debian/Ubuntu, Fedora and openSUSE; wires niri, Hyprland,
-mango, sway, i3, awesome, openbox and bspwm. See [doc/build.md](doc/build.md).
+## IMP NOTE 
 
-## Build
+You only need Vulkan (no tiny CPU fallback ): on machines without a working Vulkan driver/ICD, clip-ui won't open (unlike a Cairo/software toolkit).(*** There is workaround, see below ***)
 
-```sh
-make            # clipd -> build/clipd
-cd ui && make   # clip-ui (Raven SDK in ../raven-sdk)
-```
 
-Dependencies: `gcc`, `make`, `pkg-config`, `libwayland`, `wayland-protocols`,
-`libxcb`, `libxcb-xfixes`, `libx11`, `wayland-scanner`, `wl-clipboard`/`xclip`
-for copying back, ImageMagick for thumbnails and image dimensions, and a
-Vulkan loader + GPU driver (Raven renders with Vulkan). The Raven SDK is
-vendored in `raven-sdk/gnu-static/`, so no download is needed.
+for intel
+`sudo pacman -S mesa vulkan-icd-loader vulkan-intel`
 
-## Run
+for amd
+`sudo pacman -S mesa vulkan-icd-loader vulkan-radeon`
 
-```sh
-build/clipd --dir ~/.local/share/clip &
-ui/clip-ui
-```
+for nvidia
+`sudo pacman -S nvidia-utils vulkan-icd-loader`
 
-At login, start the daemon from your WM (niri):
+Older than that (e.g. Intel Core 2 Duo, Sandy/Ivy Bridge with no proper Vulkan, old laptops, or VMs without GPU passthrough): no hardware Vulkan driver exists.
 
-```kdl
-spawn-at-startup "clipd"
-bind Mod+V { spawn "clip-ui"; }
-```
 
-The picker is a fixed-size borderless window, so niri floats it on its own.
-Key `app.quit`/`Escape` closes it; arrows move, Enter copies, `Ctrl+P` pins.
-
-## Picker tabs
-
-The picker has the clipboard list plus favorites (pinned entries), emoji,
-GIF, kaomoji and symbols tabs. The GIF tab searches public GIF sites: the
-sources are URL templates in `~/.config/clip/gif-sources.conf`, one per line,
-with `%s` where the query goes (defaults: the Giphy and Tenor search pages).
-The `...` button next to the search shows the sources and adds a new one, so a
-site that changes or disappears can be replaced without rebuilding.
+ ***Workaround***: `lavapipe` (Mesa software Vulkan)
+   - Package on Arch: **`vulkan-swrast`** (Debian/Ubuntu: `mesa-vulkan-drivers`, Fedora: `mesa-vulkan-drivers`).
+   - It implements Vulkan on the CPU via LLVMpipe/lavapipe, so `clip-ui` **will** open even on old hardware or a basic VM.
+   - **Tradeoff:** it's much heavier than Cairo/X11 software drawing — the frosted-glass blur/refraction shaders (`R_THEME_GLASS_DARK`) run on the CPU, so it uses noticeable CPU and feels sluggish on very old CPUs (switching `theme=dark` in `~/.config/clip/config.conf` helps a lot because solid surfaces skip the glass blur!).
+   

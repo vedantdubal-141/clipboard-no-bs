@@ -4,7 +4,7 @@ PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=%h/bin/clipd
+ExecStart=%h/.local/bin/clipd
 Restart=on-failure
 RestartSec=1
 

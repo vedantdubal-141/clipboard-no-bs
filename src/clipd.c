@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t stop;
@@ -52,6 +53,106 @@ static int write_all(int fd, const char *buf, size_t len)
 static dev_t g_sock_dev;
 static ino_t g_sock_ino;
 
+static int64_t g_ttl_unpinned_sec;
+static int64_t g_ttl_pinned_sec;
+static int g_capture_primary;
+static time_t g_cfg_mtime;
+static ino_t g_cfg_ino;
+static time_t g_last_expire;
+
+static char *daemon_config_path(void)
+{
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    const char *base = (xdg && *xdg) ? xdg : home;
+    if (!base)
+        return NULL;
+    size_t n = strlen(base) + 32;
+    char *p = malloc(n);
+    if (!p)
+        return NULL;
+    if (xdg && *xdg)
+        snprintf(p, n, "%s/clip/config.conf", base);
+    else
+        snprintf(p, n, "%s/.config/clip/config.conf", base);
+    return p;
+}
+
+static void reload_ttl_config(void)
+{
+    char *path = daemon_config_path();
+    if (!path)
+        return;
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        free(path);
+        return;
+    }
+    if (st.st_mtime == g_cfg_mtime && st.st_ino == g_cfg_ino &&
+        g_cfg_mtime != 0) {
+        free(path);
+        return;
+    }
+    g_cfg_mtime = st.st_mtime;
+    g_cfg_ino = st.st_ino;
+    int64_t unpinned_h = 0, pinned_h = 0;
+    int capture_primary = 0;
+    FILE *f = fopen(path, "r");
+    free(path);
+    if (!f)
+        return;
+    char *line = NULL;
+    size_t cap = 0;
+    while (getline(&line, &cap, f) > 0) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '#' || *p == '\n' || *p == '\0')
+            continue;
+        char *eq = strchr(p, '=');
+        if (!eq)
+            continue;
+        *eq = '\0';
+        char *val = eq + 1;
+        while (*val == ' ' || *val == '\t')
+            val++;
+        char *ke = eq;
+        while (ke > p && (ke[-1] == ' ' || ke[-1] == '\t'))
+            *--ke = '\0';
+        long long h = strtoll(val, NULL, 10);
+        if (h < 0)
+            h = 0;
+        if (!strcmp(p, "auto_clear_unpinned_hours"))
+            unpinned_h = (int64_t)h;
+        else if (!strcmp(p, "auto_clear_pinned_hours"))
+            pinned_h = (int64_t)h;
+        else if (!strcmp(p, "capture_primary"))
+            capture_primary = h ? 1 : 0;
+    }
+    free(line);
+    fclose(f);
+    g_ttl_unpinned_sec = unpinned_h * 3600;
+    g_ttl_pinned_sec = pinned_h * 3600;
+    g_capture_primary = capture_primary;
+}
+
+static void sync_config(ClipBackend *b, ClipStore *store, int force_expire)
+{
+    int prev_primary = g_capture_primary;
+    reload_ttl_config();
+    if (b && b->set_capture_primary && g_capture_primary != prev_primary) {
+        b->set_capture_primary(b, g_capture_primary);
+        fprintf(stderr, "clipd: capture_primary=%d\n", g_capture_primary);
+    }
+    time_t now = time(NULL);
+    if (!force_expire && now - g_last_expire < 60)
+        return;
+    g_last_expire = now;
+    int n = clip_store_expire(store, g_ttl_unpinned_sec, g_ttl_pinned_sec);
+    if (n > 0)
+        fprintf(stderr, "clipd: expired %d entries\n", n);
+}
+
 /* -2 when another clipd already answers on this socket */
 static int socket_open(const char *path)
 {
@@ -61,7 +162,12 @@ static int socket_open(const char *path)
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
+    if (strlen(path) >= sizeof addr.sun_path) {
+        fprintf(stderr, "clipd: socket path too long: %s\n", path);
+        close(fd);
+        return -1;
+    }
+    memcpy(addr.sun_path, path, strlen(path) + 1);
 
     /* a live daemon keeps its socket: do not steal it (two daemons on one
      * store fight over the index, and the one that exits unlinks the other) */
@@ -76,8 +182,10 @@ static int socket_open(const char *path)
     }
 
     unlink(path);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
-        listen(fd, 8) != 0) {
+    mode_t old_umask = umask(0077);
+    int bound = bind(fd, (struct sockaddr *)&addr, sizeof addr);
+    umask(old_umask);
+    if (bound != 0 || listen(fd, 8) != 0) {
         close(fd);
         return -1;
     }
@@ -89,13 +197,14 @@ static int socket_open(const char *path)
     return fd;
 }
 
-static void handle_client(int srv, ClipStore *store)
+static void handle_client(int srv, ClipBackend *b, ClipStore *store)
 {
     int c = accept(srv, NULL, NULL);
     if (c < 0)
         return;
     struct timeval tv = {.tv_sec = 2, .tv_usec = 0};
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 
     char line[512];
     ssize_t n = read(c, line, sizeof line - 1);
@@ -108,6 +217,7 @@ static void handle_client(int srv, ClipStore *store)
         char *a1 = strtok(NULL, " ");
         char *a2 = strtok(NULL, " ");
         if (cmd && !strcmp(cmd, "LIST")) {
+            sync_config(b, store, 1);
             char *list = clip_store_list(store);
             if (list) {
                 write_all(c, list, strlen(list));
@@ -204,6 +314,7 @@ int main(int argc, char **argv)
     if (srv < 0)
         fprintf(stderr, "clipd: control socket unavailable\n");
 
+    signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 
@@ -213,6 +324,7 @@ int main(int argc, char **argv)
 
     int bfd = b->fd(b);
     int status = 0;
+    sync_config(b, store, 1);
     while (!stop) {
         struct pollfd fds[2] = {{.fd = bfd, .events = POLLIN},
                                {.fd = srv, .events = POLLIN}};
@@ -222,6 +334,7 @@ int main(int argc, char **argv)
                 continue;
             break;
         }
+        sync_config(b, store, 0);
         if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             fprintf(stderr, "clipd: display connection lost\n");
             status = 1;
@@ -233,7 +346,7 @@ int main(int argc, char **argv)
             break;
         }
         if (srv >= 0 && (fds[1].revents & POLLIN)) {
-            handle_client(srv, store);
+            handle_client(srv, b, store);
         } else if (srv >= 0 &&
                    (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL))) {
             close(srv);

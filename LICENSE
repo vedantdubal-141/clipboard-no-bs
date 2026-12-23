@@ -1,0 +1,19 @@
+Dual License Notice
+
+Copyright (c) 2026 omunchy
+
+This project is dual-licensed. You may use, copy, modify, and redistribute it
+under the terms of EITHER of the following licenses, at your option:
+
+  1. GNU Affero General Public License, version 3 or (at your option) any later
+     version (SPDX: AGPL-3.0-or-later)
+     Full text: LICENSE-AGPL-3.0
+
+  2. McRae General Public License (version 4.r53)
+     Full text: LICENSE-MCRAE
+     Source:    https://pgl.yoyo.org/license/
+
+Packaging note:
+Distribution packages (AUR, Fedora Copr, Debian/Mint/Zorin .deb, Nix, etc.)
+are distributed under AGPL-3.0-or-later so they comply with standard
+free/open-source repository policies.

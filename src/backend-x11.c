@@ -19,9 +19,11 @@ typedef struct {
     xcb_screen_t *screen;
     xcb_window_t win;
     int xfixes_event;
-    xcb_atom_t a_clipboard, a_targets, a_incr, a_prop, a_ts;
+    xcb_atom_t a_clipboard, a_primary, a_targets, a_incr, a_prop, a_ts;
     xcb_atom_t a_utf8, a_text, a_plain, a_plain_utf8, a_html, a_png;
+    int capture_primary;
     int busy;
+    xcb_atom_t cur_selection;
     xcb_atom_t target;
     unsigned char *buf;
     size_t len, cap;
@@ -163,21 +165,21 @@ static void deliver(X11 *x)
     x->len = 0;
 }
 
-static void start_fetch(X11 *x, xcb_timestamp_t t)
+static void start_fetch(X11 *x, xcb_atom_t selection, xcb_timestamp_t t)
 {
     x->busy = 1;
     x->incr = 0;
     x->len = 0;
+    x->cur_selection = selection;
     x->target = x->a_targets;
     x->busy_since = time(NULL);
-    xcb_convert_selection(x->c, x->win, x->a_clipboard, x->a_targets, x->a_prop,
-                          t);
+    xcb_convert_selection(x->c, x->win, selection, x->a_targets, x->a_prop, t);
     xcb_flush(x->c);
 }
 
 static void on_selection_notify(X11 *x, xcb_selection_notify_event_t *e)
 {
-    if (!x->busy || e->selection != x->a_clipboard ||
+    if (!x->busy || e->selection != x->cur_selection ||
         e->property == XCB_ATOM_NONE) {
         x->busy = 0;
         return;
@@ -198,7 +200,7 @@ static void on_selection_notify(X11 *x, xcb_selection_notify_event_t *e)
             return;
         }
         x->target = t;
-        xcb_convert_selection(x->c, x->win, x->a_clipboard, t, x->a_prop,
+        xcb_convert_selection(x->c, x->win, x->cur_selection, t, x->a_prop,
                               e->time);
         xcb_flush(x->c);
         return;
@@ -245,8 +247,10 @@ static void handle(X11 *x, xcb_generic_event_t *ev)
         if (getenv("CLIP_DEBUG"))
             fprintf(stderr, "x11: xfixes sel=%u owner=%u win=%u\n",
                     e->selection, e->owner, e->window);
-        if (e->selection == x->a_clipboard && e->owner != x->win && !x->busy)
-            start_fetch(x, e->timestamp);
+        int wanted = (e->selection == x->a_clipboard) ||
+                     (x->capture_primary && e->selection == x->a_primary);
+        if (wanted && e->owner != x->win && !x->busy)
+            start_fetch(x, e->selection, e->timestamp);
     } else if (type == XCB_SELECTION_NOTIFY) {
         xcb_selection_notify_event_t *e = (void *)ev;
         if (getenv("CLIP_DEBUG"))
@@ -269,6 +273,7 @@ static int x11_init(ClipBackend *b)
     x->screen = xcb_setup_roots_iterator(xcb_get_setup(x->c)).data;
 
     x->a_clipboard = intern(x->c, "CLIPBOARD");
+    x->a_primary = intern(x->c, "PRIMARY");
     x->a_targets = intern(x->c, "TARGETS");
     x->a_incr = intern(x->c, "INCR");
     x->a_prop = intern(x->c, "CLIP_SELECTION");
@@ -323,10 +328,27 @@ static int x11_init(ClipBackend *b)
     if (getenv("CLIP_DEBUG"))
         fprintf(stderr, "x11: initial owner %u\n", own ? own->owner : 0);
     if (own && own->owner != XCB_ATOM_NONE && own->owner != x->win)
-        start_fetch(x, now);
+        start_fetch(x, x->a_clipboard, now);
     free(own);
 
     return 0;
+}
+
+static void x11_set_capture_primary(ClipBackend *b, int enabled)
+{
+    X11 *x = (X11 *)b;
+    int en = enabled ? 1 : 0;
+    if (en == x->capture_primary)
+        return;
+    x->capture_primary = en;
+    if (!x->c || !x->win || !x->a_primary)
+        return;
+    uint32_t mask = en ? (XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+                          XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
+                          XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE)
+                       : 0;
+    xcb_xfixes_select_selection_input(x->c, x->win, x->a_primary, mask);
+    xcb_flush(x->c);
 }
 
 static int x11_fd(ClipBackend *b)
@@ -373,6 +395,7 @@ ClipBackend *clip_backend_x11(ClipDataCallback cb, void *user)
     x->base.init = x11_init;
     x->base.fd = x11_fd;
     x->base.dispatch = x11_dispatch;
+    x->base.set_capture_primary = x11_set_capture_primary;
     x->base.destroy = x11_destroy;
     x->cb = cb;
     x->user = user;

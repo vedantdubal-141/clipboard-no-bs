@@ -81,13 +81,15 @@ static int load_index(ClipStore *s)
         if (!hash || !mime || strlen(hash) != 64)
             continue;
         if (s->n == s->cap) {
-            s->cap = s->cap ? s->cap * 2 : 64;
-            s->entries = realloc(s->entries, s->cap * sizeof *s->entries);
-            if (!s->entries) {
+            size_t ncap = s->cap ? s->cap * 2 : 64;
+            ClipEntry *ne = realloc(s->entries, ncap * sizeof *ne);
+            if (!ne) {
                 free(line);
                 fclose(f);
                 return -1;
             }
+            s->entries = ne;
+            s->cap = ncap;
         }
         ClipEntry *e = &s->entries[s->n++];
         memcpy(e->hash, hash, 65);
@@ -108,8 +110,15 @@ static int save_index(ClipStore *s)
     if (!tmp)
         return -1;
     snprintf(tmp, plen, "%s.tmp", s->indexpath);
-    FILE *f = fopen(tmp, "w");
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        free(tmp);
+        return -1;
+    }
+    FILE *f = fdopen(fd, "w");
     if (!f) {
+        close(fd);
+        unlink(tmp);
         free(tmp);
         return -1;
     }
@@ -118,9 +127,8 @@ static int save_index(ClipStore *s)
         fprintf(f, "%s\t%s\t%llu\t%lld\t%d\n", e->hash, e->mime,
                 (unsigned long long)e->size, (long long)e->time, e->pinned);
     }
-    fflush(f);
-    fclose(f);
-    if (rename(tmp, s->indexpath) != 0) {
+    int write_err = ferror(f);
+    if (fclose(f) != 0 || write_err || rename(tmp, s->indexpath) != 0) {
         unlink(tmp);
         free(tmp);
         return -1;
@@ -138,8 +146,8 @@ ClipStore *clip_store_open(const char *dir)
     s->blobdir = join(dir, "blobs");
     s->indexpath = join(dir, "index.tsv");
     pthread_mutex_init(&s->lock, NULL);
-    if (!s->dir || !s->blobdir || !s->indexpath || mkdir_p(s->dir, 0755) != 0 ||
-        mkdir_p(s->blobdir, 0755) != 0) {
+    if (!s->dir || !s->blobdir || !s->indexpath || mkdir_p(s->dir, 0700) != 0 ||
+        mkdir_p(s->blobdir, 0700) != 0) {
         clip_store_close(s);
         return NULL;
     }
@@ -200,7 +208,8 @@ static int write_blob(ClipStore *s, const char *hash, const void *data, size_t l
         p += w;
         left -= (size_t)w;
     }
-    close(fd);
+    if (close(fd) != 0)
+        ok = 0;
     if (!ok || rename(tmp, path) != 0) {
         unlink(tmp);
         free(tmp);
@@ -315,7 +324,12 @@ int clip_store_add(ClipStore *s, const char *mime, const void *data, size_t len)
 
 size_t clip_store_count(ClipStore *s)
 {
-    return s ? s->n : 0;
+    if (!s)
+        return 0;
+    pthread_mutex_lock(&s->lock);
+    size_t n = s->n;
+    pthread_mutex_unlock(&s->lock);
+    return n;
 }
 
 const ClipEntry *clip_store_entry(ClipStore *s, size_t i)
@@ -481,4 +495,39 @@ void clip_store_clear(ClipStore *s, int keep_pinned)
     s->n = keep;
     save_index(s);
     pthread_mutex_unlock(&s->lock);
+}
+
+int clip_store_expire(ClipStore *s, int64_t unpinned_ttl_sec,
+                      int64_t pinned_ttl_sec)
+{
+    if (!s || (unpinned_ttl_sec <= 0 && pinned_ttl_sec <= 0))
+        return 0;
+    int64_t now = (int64_t)time(NULL);
+    pthread_mutex_lock(&s->lock);
+    size_t keep = 0;
+    int removed = 0;
+    for (size_t i = 0; i < s->n; i++) {
+        ClipEntry *e = &s->entries[i];
+        int64_t ttl = e->pinned ? pinned_ttl_sec : unpinned_ttl_sec;
+        int expired = (ttl > 0 && e->time > 0 && (now - e->time) > ttl);
+        if (!expired) {
+            if (keep != i)
+                s->entries[keep] = *e;
+            keep++;
+            continue;
+        }
+        char *path = join(s->blobdir, e->hash);
+        if (path) {
+            unlink(path);
+            free(path);
+        }
+        entry_free(e);
+        removed++;
+    }
+    if (removed > 0) {
+        s->n = keep;
+        save_index(s);
+    }
+    pthread_mutex_unlock(&s->lock);
+    return removed;
 }

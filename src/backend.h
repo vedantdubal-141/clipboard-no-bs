@@ -15,6 +15,7 @@ struct ClipBackend {
     /* readable: the fd has events to read now. Without it, only what is
      * already queued is dispatched (never blocks). */
     int (*dispatch)(ClipBackend *b, int readable);
+    void (*set_capture_primary)(ClipBackend *b, int enabled);
     void (*destroy)(ClipBackend *b);
 };
 

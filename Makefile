@@ -8,8 +8,10 @@ LDLIBS  += $(shell pkg-config --libs $(PKGS)) -lpthread -lm
 BUILD    = build
 PROTO_H  = $(BUILD)/ext-data-control-v1.h
 PROTO_C  = $(BUILD)/ext-data-control-v1.c
+WLR_H    = $(BUILD)/wlr-data-control-unstable-v1.h
+WLR_C    = $(BUILD)/wlr-data-control-unstable-v1.c
 SRCS     = src/clipd.c src/store.c src/sha256.c src/backend-wayland.c src/backend-x11.c
-OBJS     = $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS)) $(BUILD)/ext-data-control-v1.o
+OBJS     = $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS)) $(BUILD)/ext-data-control-v1.o $(BUILD)/wlr-data-control-unstable-v1.o
 
 all: $(BUILD)/clipd
 
@@ -22,16 +24,38 @@ $(PROTO_H): protocols/ext-data-control-v1.xml | $(BUILD)
 $(PROTO_C): protocols/ext-data-control-v1.xml | $(BUILD)
 	wayland-scanner private-code $< $@
 
+$(WLR_H): protocols/wlr-data-control-unstable-v1.xml | $(BUILD)
+	wayland-scanner client-header $< $@
+
+$(WLR_C): protocols/wlr-data-control-unstable-v1.xml | $(BUILD)
+	wayland-scanner private-code $< $@
+
 $(BUILD)/ext-data-control-v1.o: $(PROTO_C) $(PROTO_H)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/%.o: src/%.c $(PROTO_H) | $(BUILD)
+$(BUILD)/wlr-data-control-unstable-v1.o: $(WLR_C) $(WLR_H)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: src/%.c $(PROTO_H) $(WLR_H) | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+PREFIX   ?= /usr/local
+BINDIR   ?= $(PREFIX)/bin
+UNITDIR  ?= $(PREFIX)/lib/systemd/user
 
 $(BUILD)/clipd: $(OBJS)
 	$(CC) $^ -o $@ $(LDLIBS)
 
+install: $(BUILD)/clipd
+	install -Dm755 $(BUILD)/clipd $(DESTDIR)$(BINDIR)/clipd
+	install -d $(DESTDIR)$(UNITDIR)
+	sed 's|ExecStart=.*|ExecStart=$(BINDIR)/clipd|' packaging/clipd.service > $(DESTDIR)$(UNITDIR)/clipd.service
+	chmod 644 $(DESTDIR)$(UNITDIR)/clipd.service
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/clipd $(DESTDIR)$(UNITDIR)/clipd.service
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean
+.PHONY: all install uninstall clean
