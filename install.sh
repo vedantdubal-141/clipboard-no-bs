@@ -156,7 +156,7 @@ hdr "2/5  Raven SDK"
 if [ -d "$SRC_DIR/raven-sdk/gnu-static" ] || [ -d "$SRC_DIR/raven-sdk/gnu-shared" ]; then
     ok "$SRC_DIR/raven-sdk"
 else
-    die "Raven SDK not found in $SRC_DIR/raven-sdk (see doc/build.md: run the SDK installer there)"
+    die "Raven SDK not found in $SRC_DIR/raven-sdk - download the Raven SDK installer (or build Raven from source) and install the static package there, e.g. ./RavenSDKInstaller --cli --sdk-dir raven-sdk --no-designer --targets auto --yes"
 fi
 
 # ── 3/5 build ───────────────────────────────────────────────────────────

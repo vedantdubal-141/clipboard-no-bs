@@ -41,7 +41,6 @@ And it should have features like:
 - [Installation Guide](public-doc/installation.md)
 - [Uninstallation Guide](public-doc/uninstallation.md)
 - [Technical Details](public-doc/technical-details.md)
-- [Release Roadmap / TODO](doc/TODO.md)
 - [License](LICENSE) — Dual-licensed: **`AGPL-3.0-or-later`** ([full text](LICENSE-AGPL-3.0)) OR **`McRae General Public License v4.r53`** ([full text](LICENSE-MCRAE)); packages ship under `AGPL-3.0-or-later`.
 
 ## Configuration Options 

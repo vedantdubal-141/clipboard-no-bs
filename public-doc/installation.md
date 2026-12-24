@@ -58,8 +58,10 @@ Skip dependency checks or WM config edits if you prefer:
 
 Build dependencies: `gcc`/`cc`, `make`, `pkg-config`, `wayland`,
 `wayland-protocols`, `libxcb`, `xcb-xfixes` (bundled in `libxcb` on Arch),
-`libx11`, `wayland-scanner`. The static Raven SDK is vendored in
-`raven-sdk/gnu-static/`.
+`libx11`, `wayland-scanner`. The Raven SDK is **not** vendored in this
+repository: put a static SDK build in `raven-sdk/gnu-static/` first, e.g.
+with the Raven SDK installer (`--sdk-dir raven-sdk --targets auto`), or build
+Raven from source and install it there.
 
 ```sh
 make

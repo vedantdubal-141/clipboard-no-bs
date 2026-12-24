@@ -1,5 +1,6 @@
 build/
 ui/clip-ui
-Raven/
-*.o
 ui/clip-ui-static
+*.o
+raven-sdk/
+doc/
