@@ -1,5 +1,10 @@
 # clipboard-no-bs
 
+[![Release](https://img.shields.io/github/v/release/vedantdubal-141/clipboard-no-bs?label=release)](https://github.com/vedantdubal-141/clipboard-no-bs/releases/latest)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--or--later%20%7C%20McRae-blue)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-X11%20%2B%20Wayland-green)](#requirements-wayland-and-x11)
+[![DE](https://img.shields.io/badge/DE-agnostic-purple)](#why-is-it-here-)
+
 > justclip — "just works, no DE drama."
 
 ### what is it ?
@@ -52,11 +57,21 @@ License note: Raven itself is Apache-2.0; clipboard-no-bs is dual-licensed
 AGPL-3.0-or-later / McRae (packages ship as AGPL-3.0-or-later), and links
 Raven statically. See `LICENSE`.
 
+## Quick Install
+
+- **Arch Linux (`.pkg.tar.zst`):** download from [Releases](https://github.com/vedantdubal-141/clipboard-no-bs/releases/latest) and run `sudo pacman -U ./clipboard-no-bs-0.0.1-1-x86_64.pkg.tar.zst`
+- **Debian / Ubuntu / Mint / Zorin (`.deb`):** download from [Releases](https://github.com/vedantdubal-141/clipboard-no-bs/releases/latest) and run `sudo apt install ./clipboard-no-bs_0.0.1_amd64.deb`
+- **Nix / NixOS:** `nix run github:vedantdubal-141/clipboard-no-bs`
+- **From source:** `git clone https://github.com/vedantdubal-141/clipboard-no-bs && cd clipboard-no-bs && ./install.sh`
+
+See [Installation Guide](public-doc/installation.md) for Vulkan driver notes and WM keybinds.
+
 ## Docs
 
 - [Installation Guide](public-doc/installation.md)
 - [Uninstallation Guide](public-doc/uninstallation.md)
 - [Technical Details](public-doc/technical-details.md)
+- [Release Roadmap / TODO](doc/TODO.md)
 - [License](LICENSE) — Dual-licensed: **`AGPL-3.0-or-later`** ([full text](LICENSE-AGPL-3.0)) OR **`McRae General Public License v4.r53`** ([full text](LICENSE-MCRAE)); packages ship under `AGPL-3.0-or-later`.
 
 ## Configuration Options 
@@ -107,6 +122,17 @@ sudo pacman -S wtype xdotool
 ```
 
 ## IMP NOTE 
+
+### GNOME Wayland caveat
+
+GNOME's compositor (Mutter) intentionally does **not** implement
+`ext-data-control-v1` or `wlr-data-control-unstable-v1`, blocking unfocused
+background clients from reading the clipboard. Because of that, the background
+daemon cannot record clipboard history on **GNOME Wayland** without a GNOME
+Shell extension bridging Mutter's internal `Meta.Selection` API (the picker
+itself still opens while focused, and **GNOME on X11** works normally).
+
+### Vulkan requirement
 
 You only need Vulkan (no tiny CPU fallback ): on machines without a working Vulkan driver/ICD, clipboard-no-bs won't open (unlike a Cairo/software toolkit).(*** There is workaround, see below ***)
 

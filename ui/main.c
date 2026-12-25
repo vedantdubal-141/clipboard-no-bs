@@ -42,6 +42,7 @@ typedef struct {
     int max_rows;
     int auto_paste;
     int capture_primary;
+    int auto_start_daemon;
     int auto_clear_unpinned_hours;
     int auto_clear_pinned_hours;
     char theme[32];
@@ -55,6 +56,7 @@ static Config cfg = {
     .max_rows = DEFAULT_MAX_ROWS,
     .auto_paste = 0,
     .capture_primary = 0,
+    .auto_start_daemon = 1,
     .auto_clear_unpinned_hours = 0,
     .auto_clear_pinned_hours = 0,
     .theme = "glass-dark",
@@ -439,6 +441,60 @@ static char *daemon_cmd(const char *cmd)
     return out;
 }
 
+extern char **environ;
+static int g_no_start_daemon;
+
+/* Start clipboard-no-bs-daemon detached: prefer the binary sitting next to
+ * this executable (/proc/self/exe), else look it up on PATH. All stdio goes
+ * to /dev/null; the child is reparented when the picker exits. */
+static int spawn_daemon_once(void)
+{
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    const char *path = "clipboard-no-bs-daemon";
+    char sibling[4352];
+    if (n > 0) {
+        exe[n] = '\0';
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            size_t dirlen = (size_t)(slash - exe);
+            snprintf(sibling, sizeof sibling, "%.*s/clipboard-no-bs-daemon",
+                     (int)dirlen, exe);
+            if (access(sibling, X_OK) == 0)
+                path = sibling;
+        }
+    }
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    char *argv[] = {(char *)path, NULL};
+    pid_t pid = 0;
+    int rc = (path == sibling || strchr(path, '/'))
+                 ? posix_spawn(&pid, path, &fa, NULL, argv, environ)
+                 : posix_spawnp(&pid, path, &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (getenv("CLIP_DEBUG"))
+        fprintf(stderr, "autostart: spawn %s rc=%d pid=%d auto=%d no_start=%d\n",
+                path, rc, (int)pid, cfg.auto_start_daemon, g_no_start_daemon);
+    return rc == 0;
+}
+
+static char *daemon_list_with_autostart(void)
+{
+    char *list = daemon_cmd("LIST");
+    if (list || !cfg.auto_start_daemon || g_no_start_daemon)
+        return list;
+    if (!spawn_daemon_once())
+        return NULL;
+    for (int i = 0; i < 60 && !list; i++) {
+        usleep(50 * 1000);
+        list = daemon_cmd("LIST");
+    }
+    return list;
+}
+
 static int load_entries(void)
 {
     if (!app.dir)
@@ -446,7 +502,7 @@ static int load_entries(void)
     if (!app.dir)
         return 0;
     free_entries();
-    char *list = daemon_cmd("LIST");
+    char *list = daemon_list_with_autostart();
     g_daemon = list != NULL;
     if (list) {
         char *save = NULL;
@@ -2114,6 +2170,9 @@ static void write_default_config(const char *path)
             "# Capture PRIMARY (middle-click) selection in clipboard-no-bs-daemon: 0=off, 1=on\n"
             "capture_primary=0\n"
             "\n"
+            "# Start clipboard-no-bs-daemon automatically if it is not running: 0=off, 1=on\n"
+            "auto_start_daemon=1\n"
+            "\n"
             "# Optional auto-clear TTL in hours (0 = never expire)\n"
             "auto_clear_unpinned_hours=0\n"
             "auto_clear_pinned_hours=0\n");
@@ -2160,12 +2219,16 @@ static void save_config(void)
                 "# Capture PRIMARY (middle-click) selection in clipboard-no-bs-daemon: 0=off, 1=on\n"
                 "capture_primary=%d\n"
                 "\n"
+                "# Start clipboard-no-bs-daemon automatically if it is not running: 0=off, 1=on\n"
+                "auto_start_daemon=%d\n"
+                "\n"
                 "# Optional auto-clear TTL in hours (0 = never expire)\n"
                 "auto_clear_unpinned_hours=%d\n"
                 "auto_clear_pinned_hours=%d\n",
                 cfg.ui_scale, cfg.font_scale, cfg.window_width,
                 cfg.window_height, cfg.theme, cfg.max_rows, cfg.auto_paste,
-                cfg.capture_primary, cfg.auto_clear_unpinned_hours,
+                cfg.capture_primary, cfg.auto_start_daemon,
+                cfg.auto_clear_unpinned_hours,
                 cfg.auto_clear_pinned_hours);
         if (fclose(f) == 0)
             rename(tmp, path);
@@ -2225,6 +2288,8 @@ static void load_config(void)
                 cfg.auto_paste = atoi(v) ? 1 : 0;
             } else if (!strcmp(k, "capture_primary")) {
                 cfg.capture_primary = atoi(v) ? 1 : 0;
+            } else if (!strcmp(k, "auto_start_daemon")) {
+                cfg.auto_start_daemon = atoi(v) ? 1 : 0;
             } else if (!strcmp(k, "auto_clear_unpinned_hours")) {
                 cfg.auto_clear_unpinned_hours = clampi(atoi(v), 0, 87600);
             } else if (!strcmp(k, "auto_clear_pinned_hours")) {
@@ -2899,6 +2964,17 @@ static void on_set_capture_primary(Rid cb, int checked, void *ud)
                 1.8);
 }
 
+static void on_set_auto_start_daemon(Rid cb, int checked, void *ud)
+{
+    (void)cb;
+    (void)ud;
+    cfg.auto_start_daemon = checked ? 1 : 0;
+    save_config();
+    show_status(cfg.auto_start_daemon ? "Daemon auto-start enabled"
+                                       : "Daemon auto-start disabled",
+                1.8);
+}
+
 static void on_set_ttl_unpinned(Rid b, void *ud)
 {
     (void)b;
@@ -3017,6 +3093,11 @@ static void rebuild_settings(void)
         bh, Rcheckbox_create("Capture PRIMARY selection (middle-click, clipboard-no-bs-daemon)"));
     Rcheckbox_set_checked(prcb, cfg.capture_primary);
     Rcheckbox_set_changed_callback(prcb, on_set_capture_primary, NULL);
+
+    Rid ascb = Rwidget_add_child(
+        bh, Rcheckbox_create("Start daemon automatically if not running"));
+    Rcheckbox_set_checked(ascb, cfg.auto_start_daemon);
+    Rcheckbox_set_changed_callback(ascb, on_set_auto_start_daemon, NULL);
 
     /* Auto-clear TTL */
     Rid ttl = settings_card(app.settings_box, "Auto-clear (TTL, handled by clipboard-no-bs-daemon)");
@@ -3316,7 +3397,8 @@ static void picker_usage(const char *argv0)
     printf("  -h, --help        show this help and exit\n");
     printf("  -V, --version     show version and exit\n");
     printf("      --tab NAME    start on a tab: clip, fav, emoji, gif, kaomoji,\n");
-    printf("                    symbols, settings\n\n");
+    printf("                    symbols, settings\n");
+    printf("      --no-start-daemon  do not auto-start the daemon if it is down\n\n");
     printf("Keys:\n");
     printf("  Up/Down           move selection      Enter        copy and quit\n");
     printf("  Shift+Enter       copy, stay open     Ctrl+Shift+C copy as plain text\n");
@@ -3354,6 +3436,8 @@ int main(int argc, char **argv)
                    !strcmp(argv[i], "--version")) {
             printf("clipboard-no-bs %s\n", CLIPBOARD_NO_BS_VERSION);
             return 0;
+        } else if (!strcmp(argv[i], "--no-start-daemon")) {
+            g_no_start_daemon = 1;
         } else if (!strcmp(argv[i], "--tab") && i + 1 < argc) {
             cli_tab = argv[++i];
             if (!tab_name_to_id(cli_tab)) {
