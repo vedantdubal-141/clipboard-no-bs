@@ -3305,8 +3305,69 @@ static void build_ui(void)
     set_tab(TAB_CLIP);
 }
 
-int main(void)
+#define CLIPBOARD_NO_BS_VERSION "0.0.1"
+
+static void picker_usage(const char *argv0)
 {
+    printf("clipboard-no-bs " CLIPBOARD_NO_BS_VERSION "\n");
+    printf("Lightweight clipboard history picker (X11 + Wayland)\n\n");
+    printf("Usage: %s [options]\n\n", argv0);
+    printf("Options:\n");
+    printf("  -h, --help        show this help and exit\n");
+    printf("  -V, --version     show version and exit\n");
+    printf("      --tab NAME    start on a tab: clip, fav, emoji, gif, kaomoji,\n");
+    printf("                    symbols, settings\n\n");
+    printf("Keys:\n");
+    printf("  Up/Down           move selection      Enter        copy and quit\n");
+    printf("  Shift+Enter       copy, stay open     Ctrl+Shift+C copy as plain text\n");
+    printf("  Ctrl+P            pin/unpin          Esc          quit\n");
+    printf("  Ctrl+=/-/0        UI scale           double-click copy\n\n");
+    printf("Environment:\n");
+    printf("  CLIP_DIR          store directory (default ~/.local/share/clip)\n");
+    printf("  CLIP_UI_TAB       initial tab (same values as --tab)\n");
+    printf("  CLIP_UI_THEME     glass-dark, glass-light, dark, light,\n");
+    printf("                    high-contrast-dark, high-contrast-light\n\n");
+    printf("Config: ~/.config/clip/config.conf (created on first run)\n");
+    printf("Daemon: clipboard-no-bs-daemon must be running for history\n\n");
+    printf("https://github.com/vedantdubal-141/clipboard-no-bs\n");
+}
+
+static const char *tab_name_to_id(const char *tab)
+{
+    static const char *const names[] = {"clip",    "fav",     "emoji",
+                                        "gif",     "kaomoji", "symbols",
+                                        "settings"};
+    for (int i = 0; i < TAB_COUNT; i++)
+        if (!strcmp(tab, names[i]))
+            return names[i];
+    return NULL;
+}
+
+int main(int argc, char **argv)
+{
+    const char *cli_tab = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+            picker_usage(argv[0]);
+            return 0;
+        } else if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "-V") ||
+                   !strcmp(argv[i], "--version")) {
+            printf("clipboard-no-bs %s\n", CLIPBOARD_NO_BS_VERSION);
+            return 0;
+        } else if (!strcmp(argv[i], "--tab") && i + 1 < argc) {
+            cli_tab = argv[++i];
+            if (!tab_name_to_id(cli_tab)) {
+                fprintf(stderr, "clipboard-no-bs: unknown tab '%s' "
+                                "(clip, fav, emoji, gif, kaomoji, symbols, settings)\n",
+                        cli_tab);
+                return 1;
+            }
+        } else {
+            fprintf(stderr, "clipboard-no-bs: unknown option '%s' (try --help)\n",
+                    argv[i]);
+            return 1;
+        }
+    }
     signal(SIGPIPE, SIG_IGN);
     load_config();
     RInitDesc desc;
@@ -3328,7 +3389,7 @@ int main(void)
         return 1;
     }
     build_ui();
-    const char *tab = getenv("CLIP_UI_TAB");
+    const char *tab = cli_tab ? cli_tab : getenv("CLIP_UI_TAB");
     if (tab) {
         static const char *const names[] = {"clip",    "fav",     "emoji",
                                            "gif",     "kaomoji", "symbols",

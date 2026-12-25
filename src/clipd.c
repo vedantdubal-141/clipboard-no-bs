@@ -29,12 +29,24 @@ static void on_data(const char *mime, const void *data, size_t len, void *user)
         fprintf(stderr, "clipboard-no-bs-daemon: stored %s (%zu bytes)\n", mime, len);
 }
 
+#define CLIPBOARD_NO_BS_DAEMON_VERSION "0.0.1"
+
 static void usage(const char *argv0)
 {
     fprintf(stderr,
-            "usage: %s [--dir DIR]\n"
-            "  clipboard history daemon; reads $CLIP_DIR, --dir wins\n"
-            "  CLIP_BACKEND=wayland|x11 overrides display detection\n",
+            "clipboard-no-bs-daemon " CLIPBOARD_NO_BS_DAEMON_VERSION "\n"
+            "Lightweight clipboard history daemon (X11 + Wayland)\n\n"
+            "Usage: %s [options]\n\n"
+            "Options:\n"
+            "  -h, --help        show this help and exit\n"
+            "  -V, --version     show version and exit\n"
+            "      --dir DIR     store directory (default ~/.local/share/clip)\n\n"
+            "Environment:\n"
+            "  CLIP_DIR          store directory (--dir wins)\n"
+            "  CLIP_BACKEND      wayland|x11 (overrides session detection)\n\n"
+            "Config: ~/.config/clip/config.conf (TTL expiry, PRIMARY capture)\n"
+            "Socket: <store>/clip.sock (LIST/PIN/DELETE/CLEAR for the picker)\n\n"
+            "https://github.com/vedantdubal-141/clipboard-no-bs\n",
             argv0);
 }
 
@@ -247,6 +259,11 @@ int main(int argc, char **argv)
             dir = argv[++i];
         } else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
             usage(argv[0]);
+            return 0;
+        } else if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "-V") ||
+                   !strcmp(argv[i], "--version")) {
+            printf("clipboard-no-bs-daemon %s\n",
+                   CLIPBOARD_NO_BS_DAEMON_VERSION);
             return 0;
         } else {
             usage(argv[0]);
