@@ -26,7 +26,7 @@ static void on_data(const char *mime, const void *data, size_t len, void *user)
 {
     ClipStore *s = user;
     if (clip_store_add(s, mime, data, len))
-        fprintf(stderr, "clipd: stored %s (%zu bytes)\n", mime, len);
+        fprintf(stderr, "clipboard-no-bs-daemon: stored %s (%zu bytes)\n", mime, len);
 }
 
 static void usage(const char *argv0)
@@ -142,7 +142,7 @@ static void sync_config(ClipBackend *b, ClipStore *store, int force_expire)
     reload_ttl_config();
     if (b && b->set_capture_primary && g_capture_primary != prev_primary) {
         b->set_capture_primary(b, g_capture_primary);
-        fprintf(stderr, "clipd: capture_primary=%d\n", g_capture_primary);
+        fprintf(stderr, "clipboard-no-bs-daemon: capture_primary=%d\n", g_capture_primary);
     }
     time_t now = time(NULL);
     if (!force_expire && now - g_last_expire < 60)
@@ -150,10 +150,10 @@ static void sync_config(ClipBackend *b, ClipStore *store, int force_expire)
     g_last_expire = now;
     int n = clip_store_expire(store, g_ttl_unpinned_sec, g_ttl_pinned_sec);
     if (n > 0)
-        fprintf(stderr, "clipd: expired %d entries\n", n);
+        fprintf(stderr, "clipboard-no-bs-daemon: expired %d entries\n", n);
 }
 
-/* -2 when another clipd already answers on this socket */
+/* -2 when another clipboard-no-bs-daemon already answers on this socket */
 static int socket_open(const char *path)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -163,7 +163,7 @@ static int socket_open(const char *path)
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
     if (strlen(path) >= sizeof addr.sun_path) {
-        fprintf(stderr, "clipd: socket path too long: %s\n", path);
+        fprintf(stderr, "clipboard-no-bs-daemon: socket path too long: %s\n", path);
         close(fd);
         return -1;
     }
@@ -258,7 +258,7 @@ int main(int argc, char **argv)
     if (!dir) {
         const char *home = getenv("HOME");
         if (!home) {
-            fprintf(stderr, "clipd: HOME is not set\n");
+            fprintf(stderr, "clipboard-no-bs-daemon: HOME is not set\n");
             return 1;
         }
         def = malloc(strlen(home) + 32);
@@ -270,7 +270,7 @@ int main(int argc, char **argv)
 
     ClipStore *store = clip_store_open(dir);
     if (!store) {
-        fprintf(stderr, "clipd: cannot open store at %s\n", dir);
+        fprintf(stderr, "clipboard-no-bs-daemon: cannot open store at %s\n", dir);
         free(def);
         return 1;
     }
@@ -287,7 +287,7 @@ int main(int argc, char **argv)
     ClipBackend *b = use_x11 ? clip_backend_x11(on_data, store)
                             : clip_backend_wayland(on_data, store);
     if (!b) {
-        fprintf(stderr, "clipd: cannot create backend\n");
+        fprintf(stderr, "clipboard-no-bs-daemon: cannot create backend\n");
         clip_store_close(store);
         free(def);
         return 1;
@@ -304,7 +304,7 @@ int main(int argc, char **argv)
         sprintf(sockpath, "%s/clip.sock", dir);
     int srv = sockpath ? socket_open(sockpath) : -1;
     if (srv == -2) {
-        fprintf(stderr, "clipd: already running on %s\n", sockpath);
+        fprintf(stderr, "clipboard-no-bs-daemon: already running on %s\n", sockpath);
         b->destroy(b);
         clip_store_close(store);
         free(sockpath);
@@ -312,13 +312,13 @@ int main(int argc, char **argv)
         return 0;
     }
     if (srv < 0)
-        fprintf(stderr, "clipd: control socket unavailable\n");
+        fprintf(stderr, "clipboard-no-bs-daemon: control socket unavailable\n");
 
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 
-    fprintf(stderr, "clipd: %s backend, store %s%s%s\n",
+    fprintf(stderr, "clipboard-no-bs-daemon: %s backend, store %s%s%s\n",
             use_x11 ? "x11" : "wayland", dir, srv >= 0 ? ", socket " : "",
             srv >= 0 ? sockpath : "");
 
@@ -336,12 +336,12 @@ int main(int argc, char **argv)
         }
         sync_config(b, store, 0);
         if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-            fprintf(stderr, "clipd: display connection lost\n");
+            fprintf(stderr, "clipboard-no-bs-daemon: display connection lost\n");
             status = 1;
             break;
         }
         if (b->dispatch(b, (fds[0].revents & POLLIN) != 0) != 0) {
-            fprintf(stderr, "clipd: display connection lost\n");
+            fprintf(stderr, "clipboard-no-bs-daemon: display connection lost\n");
             status = 1;
             break;
         }

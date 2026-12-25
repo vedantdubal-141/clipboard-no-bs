@@ -13,10 +13,10 @@ endif
 
 ifeq ($(RAVEN_STATIC),1)
 SDK      = ../raven-sdk/gnu-static
-TARGET   = clip-ui-static
+TARGET   = clipboard-no-bs-static
 else
 SDK      = ../raven-sdk/gnu-shared
-TARGET   = clip-ui
+TARGET   = clipboard-no-bs
 endif
 
 PKGCONF  = PKG_CONFIG_PATH=$(SDK)/lib/pkgconfig
@@ -39,12 +39,12 @@ $(TARGET): main.c emoji_data.h
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(LDLIBS)
 
 install: $(TARGET)
-	install -Dm755 $(TARGET) $(DESTDIR)$(BINDIR)/clip-ui
+	install -Dm755 $(TARGET) $(DESTDIR)$(BINDIR)/clipboard-no-bs
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/clip-ui
+	rm -f $(DESTDIR)$(BINDIR)/clipboard-no-bs
 
 clean:
-	rm -f clip-ui clip-ui-static
+	rm -f clipboard-no-bs clipboard-no-bs-static
 
 .PHONY: all install uninstall clean

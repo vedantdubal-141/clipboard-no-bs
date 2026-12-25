@@ -1,7 +1,7 @@
 /*
- * clip-ui - the clipboard picker: search, browse, preview, copy back.
+ * clipboard-no-bs - the clipboard picker: search, browse, preview, copy back.
  *
- * Reads the history the clipd daemon keeps in $CLIP_DIR (default
+ * Reads the history the clipboard-no-bs-daemon daemon keeps in $CLIP_DIR (default
  * ~/.local/share/clip): index.tsv, newest first, and blobs/<sha256>.
  * Copying hands the payload to a small holder (wl-copy / xclip) that keeps
  * serving the clipboard after this window quits.
@@ -1916,7 +1916,7 @@ static void update_header(void)
         h[0] = '\0';
     }
     if (!g_daemon)
-        snprintf(h + strlen(h), sizeof h - strlen(h), "   ·   clipd off");
+        snprintf(h + strlen(h), sizeof h - strlen(h), "   ·   clipboard-no-bs-daemon off");
     Rlabel_set_text(app.header, h);
 }
 
@@ -2089,7 +2089,7 @@ static void write_default_config(const char *path)
     if (!f)
         return;
     fprintf(f,
-            "# clip-ui configuration\n"
+            "# clipboard-no-bs configuration\n"
             "\n"
             "# Overall UI scale multiplier on top of monitor scale (0.5 .. 2.5)\n"
             "ui_scale=1.0\n"
@@ -2111,7 +2111,7 @@ static void write_default_config(const char *path)
             "# Auto-paste after copying (wtype on Wayland, xdotool on X11): 0=off, 1=on\n"
             "auto_paste=0\n"
             "\n"
-            "# Capture PRIMARY (middle-click) selection in clipd: 0=off, 1=on\n"
+            "# Capture PRIMARY (middle-click) selection in clipboard-no-bs-daemon: 0=off, 1=on\n"
             "capture_primary=0\n"
             "\n"
             "# Optional auto-clear TTL in hours (0 = never expire)\n"
@@ -2135,7 +2135,7 @@ static void save_config(void)
     FILE *f = fopen(tmp, "w");
     if (f) {
         fprintf(f,
-                "# clip-ui configuration\n"
+                "# clipboard-no-bs configuration\n"
                 "\n"
                 "# Overall UI scale multiplier on top of monitor scale (0.5 .. 2.5)\n"
                 "ui_scale=%.2f\n"
@@ -2157,7 +2157,7 @@ static void save_config(void)
                 "# Auto-paste after copying (wtype on Wayland, xdotool on X11): 0=off, 1=on\n"
                 "auto_paste=%d\n"
                 "\n"
-                "# Capture PRIMARY (middle-click) selection in clipd: 0=off, 1=on\n"
+                "# Capture PRIMARY (middle-click) selection in clipboard-no-bs-daemon: 0=off, 1=on\n"
                 "capture_primary=%d\n"
                 "\n"
                 "# Optional auto-clear TTL in hours (0 = never expire)\n"
@@ -3014,12 +3014,12 @@ static void rebuild_settings(void)
     Rcheckbox_set_changed_callback(apcb, on_set_auto_paste, NULL);
 
     Rid prcb = Rwidget_add_child(
-        bh, Rcheckbox_create("Capture PRIMARY selection (middle-click, clipd)"));
+        bh, Rcheckbox_create("Capture PRIMARY selection (middle-click, clipboard-no-bs-daemon)"));
     Rcheckbox_set_checked(prcb, cfg.capture_primary);
     Rcheckbox_set_changed_callback(prcb, on_set_capture_primary, NULL);
 
     /* Auto-clear TTL */
-    Rid ttl = settings_card(app.settings_box, "Auto-clear (TTL, handled by clipd)");
+    Rid ttl = settings_card(app.settings_box, "Auto-clear (TTL, handled by clipboard-no-bs-daemon)");
     Rid tu = hbox(ttl, 6, 0);
     Rid tul = label(tu, "Unpinned", 12, 0.85f);
     Rslot_set_fill(tul, 1);
@@ -3323,7 +3323,7 @@ int main(void)
     app.copy_pid = -1;
     app.sel = 0;
     if (!load_entries()) {
-        fprintf(stderr, "clip-ui: no clipboard store found\n");
+        fprintf(stderr, "clipboard-no-bs: no clipboard store found\n");
         Rshutdown();
         return 1;
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# clip installer - builds clipd + clip-ui, installs them and wires the keybind
+# clipboard-no-bs installer - builds clipboard-no-bs-daemon + clipboard-no-bs, installs them and wires the keybind
 # and the daemon autostart into the window managers found on this machine.
 #
 #   ./install.sh                  interactive
@@ -165,29 +165,29 @@ JOBS="$(nproc 2>/dev/null || echo 4)"
 make -C "$SRC_DIR" -j"$JOBS"
 if [ -d "$SRC_DIR/raven-sdk/gnu-static" ]; then
     make -C "$SRC_DIR/ui" RAVEN_STATIC=1
-    UI_BIN="$SRC_DIR/ui/clip-ui-static"
+    UI_BIN="$SRC_DIR/ui/clipboard-no-bs-static"
 else
     make -C "$SRC_DIR/ui"
-    UI_BIN="$SRC_DIR/ui/clip-ui"
-    warn "no static Raven build: clip-ui will need raven-sdk at its build path"
+    UI_BIN="$SRC_DIR/ui/clipboard-no-bs"
+    warn "no static Raven build: clipboard-no-bs will need raven-sdk at its build path"
 fi
-ok "built clipd and clip-ui"
+ok "built clipboard-no-bs-daemon and clipboard-no-bs"
 
 # ── 4/5 install ─────────────────────────────────────────────────────────
 hdr "4/5  install"
 mkdir -p "$BIN_DIR"
-install -m 755 "$SRC_DIR/build/clipd" "$BIN_DIR/clipd"
-install -m 755 "$UI_BIN" "$BIN_DIR/clip-ui"
-ok "$BIN_DIR/clipd"
-ok "$BIN_DIR/clip-ui"
+install -m 755 "$SRC_DIR/build/clipboard-no-bs-daemon" "$BIN_DIR/clipboard-no-bs-daemon"
+install -m 755 "$UI_BIN" "$BIN_DIR/clipboard-no-bs"
+ok "$BIN_DIR/clipboard-no-bs-daemon"
+ok "$BIN_DIR/clipboard-no-bs"
 case ":$PATH:" in
     *":$BIN_DIR:"*) ok "$BIN_DIR is in PATH" ;;
-    *) warn "$BIN_DIR is not in PATH: add it, or use $BIN_DIR/clip-ui" ;;
+    *) warn "$BIN_DIR is not in PATH: add it, or use $BIN_DIR/clipboard-no-bs" ;;
 esac
 if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    ok "Wayland session: clipd uses ext-data-control-v1"
+    ok "Wayland session: clipboard-no-bs-daemon uses ext-data-control-v1"
 else
-    ok "X11 session: clipd uses XFIXES"
+    ok "X11 session: clipboard-no-bs-daemon uses XFIXES"
 fi
 
 # ── helpers for config edits ────────────────────────────────────────────
@@ -235,9 +235,9 @@ wire_niri() {
         cat > "$frag" <<EOF
 // >>> clip >>>
 // managed by install.sh
-spawn-at-startup "$BIN_DIR/clipd"
+spawn-at-startup "$BIN_DIR/clipboard-no-bs-daemon"
 binds {
-    $key { spawn "$BIN_DIR/clip-ui"; }
+    $key { spawn "$BIN_DIR/clipboard-no-bs"; }
 }
 // <<< clip <<<
 EOF
@@ -248,11 +248,11 @@ EOF
         replace_block "$frag" "// >>> clip >>>" "// <<< clip <<<" <<EOF
 // >>> clip >>>
 // managed by install.sh
-spawn-at-startup "$BIN_DIR/clipd"
+spawn-at-startup "$BIN_DIR/clipboard-no-bs-daemon"
 // <<< clip <<<
 EOF
         local tmp; tmp="$(mktemp)"
-        awk -v ins="    $key { spawn \"$BIN_DIR/clip-ui\"; } // clip-bind" '
+        awk -v ins="    $key { spawn \"$BIN_DIR/clipboard-no-bs\"; } // clip-bind" '
             /^[[:space:]]*binds[[:space:]]*\{/ { inb = 1 }
             { print }
             inb {
@@ -263,7 +263,7 @@ EOF
         ' "$frag" > "$tmp"
         mv "$tmp" "$frag"
     fi
-    ok "niri: $key opens the picker, clipd at startup ($frag)"
+    ok "niri: $key opens the picker, clipboard-no-bs-daemon at startup ($frag)"
     if command -v niri >/dev/null 2>&1; then
         niri validate -c "$HOME/.config/niri/config.kdl" >/dev/null 2>&1 \
             && ok "niri config validates" || warn "niri config validation failed"
@@ -277,23 +277,23 @@ wire_hyprland() {
         replace_block "$f" "-- >>> clip >>>" "-- <<< clip <<<" <<EOF
 -- >>> clip >>>
 -- managed by install.sh
-hl.bind("SUPER + V", hl.dsp.exec_cmd("$BIN_DIR/clip-ui"))
-hl.on("hyprland.start", function() hl.exec_cmd("$BIN_DIR/clipd") end)
+hl.bind("SUPER + V", hl.dsp.exec_cmd("$BIN_DIR/clipboard-no-bs"))
+hl.on("hyprland.start", function() hl.exec_cmd("$BIN_DIR/clipboard-no-bs-daemon") end)
 -- <<< clip <<<
 EOF
     else
         replace_block "$f" "# >>> clip >>>" "# <<< clip <<<" <<EOF
 # >>> clip >>>
 # managed by install.sh
-bind = SUPER, V, exec, $BIN_DIR/clip-ui
-exec-once = $BIN_DIR/clipd
+bind = SUPER, V, exec, $BIN_DIR/clipboard-no-bs
+exec-once = $BIN_DIR/clipboard-no-bs-daemon
 # <<< clip <<<
 EOF
     fi
     if awk '/>>> clip >>>/{s=1;next} /<<< clip <<</{s=0;next} !s' "$f" | grep -qiE 'SUPER[^,]*,[[:space:]]*V[[:space:],]|SUPER[^"]*\+[[:space:]]*V"'; then
         warn "hyprland: another SUPER+V bind exists outside the clip block - the last one wins"
     fi
-    ok "hyprland: SUPER+V opens the picker, clipd at startup ($f)"
+    ok "hyprland: SUPER+V opens the picker, clipboard-no-bs-daemon at startup ($f)"
 }
 
 wire_mango() {
@@ -304,11 +304,11 @@ wire_mango() {
     cat >> "$f" <<EOF
 
 # >>> clip >>>
-bind=SUPER,v,spawn,$BIN_DIR/clip-ui
-exec_once=$BIN_DIR/clipd
+bind=SUPER,v,spawn,$BIN_DIR/clipboard-no-bs
+exec_once=$BIN_DIR/clipboard-no-bs-daemon
 # <<< clip <<<
 EOF
-    ok "mango: SUPER+V opens the picker, clipd at startup ($f)"
+    ok "mango: SUPER+V opens the picker, clipboard-no-bs-daemon at startup ($f)"
     if command -v mango >/dev/null 2>&1; then
         mango -p -c "$f" >/dev/null 2>&1 && ok "mango config validates" || warn "mango config validation failed"
     fi
@@ -320,11 +320,11 @@ wire_sway() {
     replace_block "$f" "# >>> clip >>>" "# <<< clip <<<" <<EOF
 # >>> clip >>>
 # managed by install.sh
-exec $BIN_DIR/clipd
-bindsym \$mod+v exec $BIN_DIR/clip-ui
+exec $BIN_DIR/clipboard-no-bs-daemon
+bindsym \$mod+v exec $BIN_DIR/clipboard-no-bs
 # <<< clip <<<
 EOF
-    ok "sway: \$mod+v opens the picker, clipd at startup ($f)"
+    ok "sway: \$mod+v opens the picker, clipboard-no-bs-daemon at startup ($f)"
     if command -v sway >/dev/null 2>&1; then
         sway -C -c "$f" >/dev/null 2>&1 && ok "sway config validates" || warn "sway config validation failed"
     fi
@@ -336,11 +336,11 @@ wire_i3() {
     replace_block "$f" "# >>> clip >>>" "# <<< clip <<<" <<EOF
 # >>> clip >>>
 # managed by install.sh
-exec --no-startup-id $BIN_DIR/clipd
-bindsym \$mod+v exec $BIN_DIR/clip-ui
+exec --no-startup-id $BIN_DIR/clipboard-no-bs-daemon
+bindsym \$mod+v exec $BIN_DIR/clipboard-no-bs
 # <<< clip <<<
 EOF
-    ok "i3: \$mod+v opens the picker, clipd at startup ($f)"
+    ok "i3: \$mod+v opens the picker, clipboard-no-bs-daemon at startup ($f)"
     if command -v i3 >/dev/null 2>&1; then
         i3 -C -c "$f" >/dev/null 2>&1 && ok "i3 config validates" || warn "i3 config validation failed"
     fi
@@ -354,12 +354,12 @@ wire_awesome() {
 -- managed by install.sh
 root.keys(gears.table.join(root.keys(),
     awful.key({ "Mod4" }, "v", function()
-        awful.spawn("$BIN_DIR/clip-ui")
+        awful.spawn("$BIN_DIR/clipboard-no-bs")
     end)))
-awful.spawn.once("$BIN_DIR/clipd")
+awful.spawn.once("$BIN_DIR/clipboard-no-bs-daemon")
 -- <<< clip <<<
 EOF
-    ok "awesome: Mod4+V opens the picker, clipd at startup ($f)"
+    ok "awesome: Mod4+V opens the picker, clipboard-no-bs-daemon at startup ($f)"
     if command -v awesome >/dev/null 2>&1; then
         awesome --check "$f" >/dev/null 2>&1 && ok "awesome config validates" || warn "awesome config validation failed"
     fi
@@ -377,7 +377,7 @@ wire_openbox() {
     awk -v ins="  <!-- >>> clip >>> -->
   <keybind key=\"W-v\">
     <action name=\"Execute\">
-      <command>$BIN_DIR/clip-ui</command>
+      <command>$BIN_DIR/clipboard-no-bs</command>
     </action>
   </keybind>
   <!-- <<< clip <<< -->" '
@@ -387,8 +387,8 @@ wire_openbox() {
     rm -f "$tmp"
     local auto="$HOME/.config/openbox/autostart"
     [ -f "$auto" ] || : > "$auto"
-    ensure_line "$auto" "$BIN_DIR/clipd &"
-    ok "openbox: W-v opens the picker (rc.xml), clipd at startup"
+    ensure_line "$auto" "$BIN_DIR/clipboard-no-bs-daemon &"
+    ok "openbox: W-v opens the picker (rc.xml), clipboard-no-bs-daemon at startup"
     if command -v xmllint >/dev/null 2>&1; then
         xmllint --noout "$f" 2>/dev/null && ok "rc.xml is valid XML" || warn "rc.xml is not valid XML"
     fi
@@ -402,37 +402,37 @@ wire_bspwm() {
 # >>> clip >>>
 # managed by install.sh
 super + v
-    $BIN_DIR/clip-ui
+    $BIN_DIR/clipboard-no-bs
 # <<< clip <<<
 EOF
         ok "bspwm: super+v opens the picker (sxhkdrc)"
     else
-        warn "bspwm: no sxhkdrc - bind $BIN_DIR/clip-ui yourself"
+        warn "bspwm: no sxhkdrc - bind $BIN_DIR/clipboard-no-bs yourself"
     fi
-    ensure_line "$f" "pgrep -x clipd >/dev/null || $BIN_DIR/clipd &"
-    ok "bspwm: clipd at startup (bspwmrc)"
+    ensure_line "$f" "pgrep -f clipboard-no-bs-daemon >/dev/null || $BIN_DIR/clipboard-no-bs-daemon &"
+    ok "bspwm: clipboard-no-bs-daemon at startup (bspwmrc)"
 }
 
 manual_snippet() {
     cat <<EOF
   Any other window manager / desktop:
-    1) bind a key to:  $BIN_DIR/clip-ui
-    2) run at login:   $BIN_DIR/clipd
+    1) bind a key to:  $BIN_DIR/clipboard-no-bs
+    2) run at login:   $BIN_DIR/clipboard-no-bs-daemon
 
   The picker is a plain fixed-size borderless window, so any WM shows it,
   floating. On Wayland the compositor must expose data-control (niri,
   Hyprland, Sway, River, wlroots do; GNOME needs an extension for the daemon).
 
   Examples:
-    river:    riverctl map normal Super V spawn "$BIN_DIR/clip-ui"
-              riverctl spawn "$BIN_DIR/clipd"
-    dwm:      { MODKEY, XK_v, spawn, { .v = (const char *[]){ "$BIN_DIR/clip-ui", NULL } } },
-              autostart: "$BIN_DIR/clipd &"
-    qtile:    Key([mod], "v", lazy.spawn("$BIN_DIR/clip-ui")),
-    xmonad:   ((modm, xK_v), spawn "$BIN_DIR/clip-ui")
-    leftwm:   [[keybind]] command = "Execute" value = "$BIN_DIR/clip-ui"
-    KDE:      bind in System Settings -> Shortcuts, autostart clipd
-    GNOME:    bind in Settings -> Keyboard, autostart clipd
+    river:    riverctl map normal Super V spawn "$BIN_DIR/clipboard-no-bs"
+              riverctl spawn "$BIN_DIR/clipboard-no-bs-daemon"
+    dwm:      { MODKEY, XK_v, spawn, { .v = (const char *[]){ "$BIN_DIR/clipboard-no-bs", NULL } } },
+              autostart: "$BIN_DIR/clipboard-no-bs-daemon &"
+    qtile:    Key([mod], "v", lazy.spawn("$BIN_DIR/clipboard-no-bs")),
+    xmonad:   ((modm, xK_v), spawn "$BIN_DIR/clipboard-no-bs")
+    leftwm:   [[keybind]] command = "Execute" value = "$BIN_DIR/clipboard-no-bs"
+    KDE:      bind in System Settings -> Shortcuts, autostart clipboard-no-bs-daemon
+    GNOME:    bind in Settings -> Keyboard, autostart clipboard-no-bs-daemon
               (the daemon needs a data-control extension there)
 EOF
 }
@@ -507,8 +507,8 @@ else
 fi
 
 hdr "done"
-echo "  clipd    : $BIN_DIR/clipd"
-echo "  clip-ui  : $BIN_DIR/clip-ui"
+echo "  clipboard-no-bs-daemon    : $BIN_DIR/clipboard-no-bs-daemon"
+echo "  clipboard-no-bs  : $BIN_DIR/clipboard-no-bs"
 echo "  history  : ${CLIP_DIR:-$HOME/.local/share/clip}"
 echo "  source   : $SRC_DIR"
 [ "$ASSUME_YES" -eq 0 ] && echo "  log out and back in so the daemon autostart takes effect"

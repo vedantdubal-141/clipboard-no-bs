@@ -3,9 +3,9 @@
 ## 1. Stop the Daemon
 
 ```sh
-pkill clipd || true
+pkill -f clipboard-no-bs-daemon || true
 # If using the systemd user service:
-systemctl --user disable --now clipd.service 2>/dev/null || true
+systemctl --user disable --now clipboard-no-bs.service 2>/dev/null || true
 ```
 
 ## 2. Remove the Binaries
@@ -13,7 +13,7 @@ systemctl --user disable --now clipd.service 2>/dev/null || true
 ### If installed via `./install.sh` (default `~/.local/bin`)
 
 ```sh
-rm -f ~/.local/bin/clipd ~/.local/bin/clip-ui
+rm -f ~/.local/bin/clipboard-no-bs-daemon ~/.local/bin/clipboard-no-bs
 ```
 
 ### If installed via `make install`
@@ -31,7 +31,7 @@ sudo make -C ui PREFIX=/usr uninstall
 
 ## 3. Remove Window Manager Autostart / Keybind
 
-Remove the `clipd` / `clip-ui` lines you added to your WM config (for example
+Remove the `clipboard-no-bs-daemon` / `clipboard-no-bs` lines you added to your WM config (for example
 `~/.config/niri/config.d/95-clip.kdl`, `hyprland.conf`, `sway/config`,
 `i3/config`, `bspwmrc`, `awesome/rc.lua`, `openbox/rc.xml`, or
 `mango/config.conf`).

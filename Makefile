@@ -13,7 +13,7 @@ WLR_C    = $(BUILD)/wlr-data-control-unstable-v1.c
 SRCS     = src/clipd.c src/store.c src/sha256.c src/backend-wayland.c src/backend-x11.c
 OBJS     = $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS)) $(BUILD)/ext-data-control-v1.o $(BUILD)/wlr-data-control-unstable-v1.o
 
-all: $(BUILD)/clipd
+all: $(BUILD)/clipboard-no-bs-daemon
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -43,17 +43,17 @@ PREFIX   ?= /usr/local
 BINDIR   ?= $(PREFIX)/bin
 UNITDIR  ?= $(PREFIX)/lib/systemd/user
 
-$(BUILD)/clipd: $(OBJS)
+$(BUILD)/clipboard-no-bs-daemon: $(OBJS)
 	$(CC) $^ -o $@ $(LDLIBS)
 
-install: $(BUILD)/clipd
-	install -Dm755 $(BUILD)/clipd $(DESTDIR)$(BINDIR)/clipd
+install: $(BUILD)/clipboard-no-bs-daemon
+	install -Dm755 $(BUILD)/clipboard-no-bs-daemon $(DESTDIR)$(BINDIR)/clipboard-no-bs-daemon
 	install -d $(DESTDIR)$(UNITDIR)
-	sed 's|ExecStart=.*|ExecStart=$(BINDIR)/clipd|' packaging/clipd.service > $(DESTDIR)$(UNITDIR)/clipd.service
-	chmod 644 $(DESTDIR)$(UNITDIR)/clipd.service
+	sed 's|ExecStart=.*|ExecStart=$(BINDIR)/clipboard-no-bs-daemon|' packaging/clipboard-no-bs.service > $(DESTDIR)$(UNITDIR)/clipboard-no-bs.service
+	chmod 644 $(DESTDIR)$(UNITDIR)/clipboard-no-bs.service
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/clipd $(DESTDIR)$(UNITDIR)/clipd.service
+	rm -f $(DESTDIR)$(BINDIR)/clipboard-no-bs-daemon $(DESTDIR)$(UNITDIR)/clipboard-no-bs.service
 
 clean:
 	rm -rf $(BUILD)

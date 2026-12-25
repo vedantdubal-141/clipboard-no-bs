@@ -11,13 +11,13 @@ X11 and Wayland.
 | `xclip` | Copy back on X11 (`xclip`) | `xclip` | `xclip` | `xclip` |
 | `imagemagick` | Image thumbnails & dimensions | `imagemagick` | `imagemagick` | `ImageMagick` |
 | `curl` | GIF tab search & download | `curl` | `curl` | `curl` |
-| Vulkan loader | Required by Raven UI (`clip-ui`) | `vulkan-icd-loader` | `libvulkan1` | `vulkan-loader` |
+| Vulkan loader | Required by Raven UI (`clipboard-no-bs`) | `vulkan-icd-loader` | `libvulkan1` | `vulkan-loader` |
 | `wtype` *(optional)* | Auto-paste on Wayland (`auto_paste=1`) | `wtype` | `wtype` | `wtype` |
 | `xdotool` *(optional)* | Auto-paste on X11 (`auto_paste=1`) | `xdotool` | `xdotool` | `xdotool` |
 
-### Vulkan GPU Driver (Important for `clip-ui`)
+### Vulkan GPU Driver (Important for `clipboard-no-bs`)
 
-`clipd` has no GPU dependency, but `clip-ui` renders with Vulkan (no OpenGL
+`clipboard-no-bs-daemon` has no GPU dependency, but `clipboard-no-bs` renders with Vulkan (no OpenGL
 or Cairo backend). Install the driver matching your GPU:
 
 ```sh
@@ -44,7 +44,7 @@ frosted-glass blur shaders and keep CPU usage low.)*
 ```
 
 Works on Arch, Debian/Ubuntu, Fedora, and openSUSE. It installs dependencies,
-builds `clipd` and the portable static `clip-ui`, copies them to
+builds `clipboard-no-bs-daemon` and the portable static `clipboard-no-bs`, copies them to
 `~/.local/bin/`, and optionally wires autostart + `Mod+V` for niri, Hyprland,
 mango, sway, i3, awesome, openbox, and bspwm.
 
@@ -81,26 +81,26 @@ make -C ui RAVEN_STATIC=1 PREFIX=/usr DESTDIR="$pkgdir" install
 
 ## Autostart & Keybind
 
-Start `clipd` once per graphical session and bind `clip-ui` to a shortcut:
+Start `clipboard-no-bs-daemon` once per graphical session and bind `clipboard-no-bs` to a shortcut:
 
 - **niri (`~/.config/niri/config.kdl`)**:
   ```kdl
-  spawn-at-startup "clipd"
+  spawn-at-startup "clipboard-no-bs-daemon"
   binds {
-      Mod+V { spawn "clip-ui"; }
+      Mod+V { spawn "clipboard-no-bs"; }
   }
   ```
 - **Hyprland (`hyprland.conf`)**:
   ```ini
-  exec-once = clipd
-  bind = SUPER, V, exec, clip-ui
+  exec-once = clipboard-no-bs-daemon
+  bind = SUPER, V, exec, clipboard-no-bs
   ```
 - **sway / i3**:
   ```ini
-  exec clipd
-  bindsym $mod+v exec clip-ui
+  exec clipboard-no-bs-daemon
+  bindsym $mod+v exec clipboard-no-bs
   ```
 - **systemd user service** (optional, installed by `make install`):
   ```sh
-  systemctl --user enable --now clipd.service
+  systemctl --user enable --now clipboard-no-bs.service
   ```

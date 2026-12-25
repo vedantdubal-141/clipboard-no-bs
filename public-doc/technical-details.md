@@ -9,14 +9,14 @@ content-addressed directory — no desktop environment, no D-Bus, no Qt/GTK:
 clipboard (Wayland / X11)
         │
         ▼
-      clipd  (~162 KB)  ──►  ~/.local/share/clip/
+      clipboard-no-bs-daemon  (~162 KB)  ──►  ~/.local/share/clip/
                                ├── index.tsv          (0600, atomic rename)
                                ├── blobs/<sha256>     (0600, deduplicated)
                                └── clip.sock          (0600, Unix socket)
                                         ▲
                                         │ LIST / PIN / DELETE / CLEAR
                                         │
-     clip-ui (~4.4 MB static Raven/Vulkan) ──► wl-copy / xclip
+     clipboard-no-bs (~4.4 MB static Raven/Vulkan) ──► wl-copy / xclip
 ```
 
 ## Footprint & Dependencies
@@ -25,10 +25,10 @@ Measured from the static release build:
 
 | Binary | Size | Shared libraries (`ldd`) |
 |---|---|---|
-| `clipd` | ~162 KB | `libwayland-client`, `libxcb`, `libxcb-xfixes`, `libm`, `libc` (+ transitive `libffi`) |
-| `clip-ui` | ~4.4 MB | `libc`, `libm`, `libX11`, `libxcb` (+ transitive `libXau`/`libXdmcp`); Vulkan & Wayland loaded dynamically |
+| `clipboard-no-bs-daemon` | ~162 KB | `libwayland-client`, `libxcb`, `libxcb-xfixes`, `libm`, `libc` (+ transitive `libffi`) |
+| `clipboard-no-bs` | ~4.4 MB | `libc`, `libm`, `libX11`, `libxcb` (+ transitive `libXau`/`libXdmcp`); Vulkan & Wayland loaded dynamically |
 
-## Daemon (`clipd`)
+## Daemon (`clipboard-no-bs-daemon`)
 
 - **Wayland backend (`src/backend-wayland.c`)**:
   - Prefers `ext-data-control-v1`, automatically falling back to
@@ -44,7 +44,7 @@ Measured from the static release build:
   - Dynamically selects/deselects XFIXES events on `PRIMARY` when
     `capture_primary` changes.
 - **Single-instance & resilience**:
-  - Probes an existing `clip.sock` before binding so a second `clipd` never
+  - Probes an existing `clip.sock` before binding so a second `clipboard-no-bs-daemon` never
     steals or unlinks a live daemon's socket (inode-checked on unlink).
   - Treats `POLLERR`/`POLLHUP`/`POLLNVAL` and lost display connections as fatal
     so the daemon exits cleanly instead of busy-looping a CPU core.
@@ -73,7 +73,7 @@ One command per connection on `$CLIP_DIR/clip.sock`:
 | `DELETE <hash>` | `OK` or `ERR` |
 | `CLEAR` | `OK` (removes unpinned entries only) |
 
-## Picker (`clip-ui`)
+## Picker (`clipboard-no-bs`)
 
 Built with vendored Raven `0.3.1` (retained-mode C UI, Vulkan renderer,
 frosted-glass and solid looks):
@@ -94,7 +94,7 @@ frosted-glass and solid looks):
   full-text blob scan (up to 1 MB). `Favorites` filters both pinned entries
   and saved chips/GIFs.
 - **Config (`~/.config/clip/config.conf`)**: plain `key=value` shared by
-  `clipd` and `clip-ui` (`ui_scale`, `font_scale`/`font_size`, `window_width`,
+  `clipboard-no-bs-daemon` and `clipboard-no-bs` (`ui_scale`, `font_scale`/`font_size`, `window_width`,
   `window_height`, `theme`, `max_rows`, `auto_paste`, `capture_primary`,
   `auto_clear_unpinned_hours`, `auto_clear_pinned_hours`). Scale values clamp
   to `0.5 .. 2.5`; live zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) and the Settings

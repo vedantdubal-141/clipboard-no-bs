@@ -402,7 +402,7 @@ static int wl_init(ClipBackend *b)
     Wayland *w = (Wayland *)b;
     w->dpy = wl_display_connect(NULL);
     if (!w->dpy) {
-        fprintf(stderr, "clipd: cannot connect to Wayland display\n");
+        fprintf(stderr, "clipboard-no-bs-daemon: cannot connect to Wayland display\n");
         return -1;
     }
     w->registry = wl_display_get_registry(w->dpy);
@@ -410,7 +410,7 @@ static int wl_init(ClipBackend *b)
     wl_display_roundtrip(w->dpy);
     if (!w->seat || (!w->ext_manager && !w->wlr_manager)) {
         fprintf(stderr,
-                "clipd: no ext-data-control-v1, wlr-data-control-unstable-v1, "
+                "clipboard-no-bs-daemon: no ext-data-control-v1, wlr-data-control-unstable-v1, "
                 "or seat on this compositor\n");
         return -1;
     }
@@ -421,7 +421,7 @@ static int wl_init(ClipBackend *b)
                                                         w->seat);
         ext_data_control_device_v1_add_listener(w->ext_device,
                                                 &ext_dev_listener, w);
-        fprintf(stderr, "clipd: wayland protocol ext-data-control-v1\n");
+        fprintf(stderr, "clipboard-no-bs-daemon: wayland protocol ext-data-control-v1\n");
     } else {
         w->use_wlr = 1;
         w->wlr_device =
@@ -430,7 +430,7 @@ static int wl_init(ClipBackend *b)
         zwlr_data_control_device_v1_add_listener(w->wlr_device,
                                                  &wlr_dev_listener, w);
         fprintf(stderr,
-                "clipd: wayland protocol wlr-data-control-unstable-v1 v%u\n",
+                "clipboard-no-bs-daemon: wayland protocol wlr-data-control-unstable-v1 v%u\n",
                 w->wlr_version);
     }
     wl_display_flush(w->dpy);

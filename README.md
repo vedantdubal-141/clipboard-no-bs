@@ -1,4 +1,6 @@
+# clipboard-no-bs
 
+> justclip — "just works, no DE drama."
 
 ### what is it ?
 
@@ -55,7 +57,7 @@ window_height=620             # logical height before ui_scale (360 .. 1440)
 theme=glass-dark              # glass-dark, glass-light, dark, light, high-contrast-dark, high-contrast-light
 max_rows=60                   # max clipboard rows shown (10 .. 500)
 auto_paste=0                  # paste after copying via wtype/xdotool (0 = off, 1 = on)
-capture_primary=0             # capture PRIMARY middle-click selection in clipd (0 = off, 1 = on; live-reloaded)
+capture_primary=0             # capture PRIMARY middle-click selection in clipboard-no-bs-daemon (0 = off, 1 = on; live-reloaded)
 auto_clear_unpinned_hours=0   # TTL in hours for unpinned entries (0 = never expire, 0 .. 87600; live-reloaded)
 auto_clear_pinned_hours=0     # TTL in hours for pinned entries (0 = never expire, 0 .. 87600; live-reloaded)
 ```
@@ -92,7 +94,7 @@ sudo pacman -S wtype xdotool
 
 ## IMP NOTE 
 
-You only need Vulkan (no tiny CPU fallback ): on machines without a working Vulkan driver/ICD, clip-ui won't open (unlike a Cairo/software toolkit).(*** There is workaround, see below ***)
+You only need Vulkan (no tiny CPU fallback ): on machines without a working Vulkan driver/ICD, clipboard-no-bs won't open (unlike a Cairo/software toolkit).(*** There is workaround, see below ***)
 
 
 for intel
@@ -109,6 +111,6 @@ Older than that (e.g. Intel Core 2 Duo, Sandy/Ivy Bridge with no proper Vulkan, 
 
  ***Workaround***: `lavapipe` (Mesa software Vulkan)
    - Package on Arch: **`vulkan-swrast`** (Debian/Ubuntu: `mesa-vulkan-drivers`, Fedora: `mesa-vulkan-drivers`).
-   - It implements Vulkan on the CPU via LLVMpipe/lavapipe, so `clip-ui` **will** open even on old hardware or a basic VM.
+   - It implements Vulkan on the CPU via LLVMpipe/lavapipe, so `clipboard-no-bs` **will** open even on old hardware or a basic VM.
    - **Tradeoff:** it's much heavier than Cairo/X11 software drawing — the frosted-glass blur/refraction shaders (`R_THEME_GLASS_DARK`) run on the CPU, so it uses noticeable CPU and feels sluggish on very old CPUs (switching `theme=dark` in `~/.config/clip/config.conf` helps a lot because solid surfaces skip the glass blur!).
    

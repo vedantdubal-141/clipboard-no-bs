@@ -267,7 +267,7 @@ static int x11_init(ClipBackend *b)
     X11 *x = (X11 *)b;
     x->c = xcb_connect(NULL, NULL);
     if (xcb_connection_has_error(x->c)) {
-        fprintf(stderr, "clipd: cannot connect to X display\n");
+        fprintf(stderr, "clipboard-no-bs-daemon: cannot connect to X display\n");
         return 1;
     }
     x->screen = xcb_setup_roots_iterator(xcb_get_setup(x->c)).data;
@@ -296,7 +296,7 @@ static int x11_init(ClipBackend *b)
     const xcb_query_extension_reply_t *ext =
         xcb_get_extension_data(x->c, &xcb_xfixes_id);
     if (!ext || !ext->present) {
-        fprintf(stderr, "clipd: XFIXES missing on this X server\n");
+        fprintf(stderr, "clipboard-no-bs-daemon: XFIXES missing on this X server\n");
         return 1;
     }
     x->xfixes_event = ext->first_event;
@@ -311,7 +311,7 @@ static int x11_init(ClipBackend *b)
                 XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
                 XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE));
     if (err) {
-        fprintf(stderr, "clipd: XFIXES select input failed: error %d\n",
+        fprintf(stderr, "clipboard-no-bs-daemon: XFIXES select input failed: error %d\n",
                 err->error_code);
         free(err);
     }

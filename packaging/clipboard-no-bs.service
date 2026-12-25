@@ -4,7 +4,7 @@ PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=%h/.local/bin/clipd
+ExecStart=%h/.local/bin/clipboard-no-bs-daemon
 Restart=on-failure
 RestartSec=1
 

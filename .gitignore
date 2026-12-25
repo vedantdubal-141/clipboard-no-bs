@@ -1,6 +1,6 @@
 build/
-ui/clip-ui
-ui/clip-ui-static
+ui/clipboard-no-bs
+ui/clipboard-no-bs-static
 *.o
 raven-sdk/
 doc/
