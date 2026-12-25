@@ -95,7 +95,7 @@ frosted-glass and solid looks):
   and saved chips/GIFs.
 - **Config (`~/.config/clip/config.conf`)**: plain `key=value` shared by
   `clipboard-no-bs-daemon` and `clipboard-no-bs` (`ui_scale`, `font_scale`/`font_size`, `window_width`,
-  `window_height`, `theme`, `max_rows`, `auto_paste`, `capture_primary`,
+  `window_height`, `theme`, `max_rows`, `auto_paste`, `capture_primary`, `auto_start_daemon`,
   `auto_clear_unpinned_hours`, `auto_clear_pinned_hours`). Scale values clamp
   to `0.5 .. 2.5`; live zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) and the Settings
   tab save atomically.
