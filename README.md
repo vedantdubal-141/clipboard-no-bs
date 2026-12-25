@@ -87,6 +87,7 @@ theme=glass-dark              # glass-dark, glass-light, dark, light, high-contr
 max_rows=60                   # max clipboard rows shown (10 .. 500)
 auto_paste=0                  # paste after copying via wtype/xdotool (0 = off, 1 = on)
 capture_primary=0             # capture PRIMARY middle-click selection in clipboard-no-bs-daemon (0 = off, 1 = on; live-reloaded)
+auto_start_daemon=1           # start clipboard-no-bs-daemon automatically if not running (0 = off, 1 = on)
 auto_clear_unpinned_hours=0   # TTL in hours for unpinned entries (0 = never expire, 0 .. 87600; live-reloaded)
 auto_clear_pinned_hours=0     # TTL in hours for pinned entries (0 = never expire, 0 .. 87600; live-reloaded)
 ```
