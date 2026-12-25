@@ -1,0 +1,10 @@
+     |-----handy-ruler------------------------------------------------------|
+clipboard-no-bs: clipboard-no-bs (clipboard history for X11 and Wayland)
+clipboard-no-bs:
+clipboard-no-bs: Small C clipboard history daemon and picker with no
+clipboard-no-bs: desktop-environment dependency. Text and image history,
+clipboard-no-bs: pinning, favorites, emoji, kaomoji, symbols and GIF tabs.
+clipboard-no-bs: Works on Wayland (ext/wlr data-control) and X11/Xlibre.
+clipboard-no-bs:
+clipboard-no-bs: Homepage: https://github.com/vedantdubal-141/clipboard-no-bs
+clipboard-no-bs: License: AGPL-3.0-or-later

@@ -1,0 +1,7 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: clipboard-no-bs
+Source: https://github.com/vedantdubal-141/clipboard-no-bs
+
+Files: *
+Copyright: 2026 vedantdubal-141
+License: AGPL-3.0-or-later

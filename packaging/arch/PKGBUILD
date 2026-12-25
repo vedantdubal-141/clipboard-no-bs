@@ -1,0 +1,27 @@
+# Maintainer: vedantdubal-141 <vedant.dubal.cg@gmail.com>
+pkgname=clipboard-no-bs
+pkgver=0.0.1
+pkgrel=1
+pkgdesc="Lightweight clipboard history manager for X11 and Wayland"
+arch=('x86_64')
+url="https://github.com/vedantdubal-141/clipboard-no-bs"
+license=('AGPL-3.0-or-later')
+depends=('wl-clipboard' 'xclip' 'imagemagick' 'curl' 'vulkan-icd-loader' 'libx11')
+makedepends=('gcc' 'make' 'pkgconf' 'wayland' 'wayland-protocols' 'libxcb')
+optdepends=('wtype: auto-paste on Wayland'
+            'xdotool: auto-paste on X11')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/vedantdubal-141/clipboard-no-bs/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    make
+    make -C ui RAVEN_STATIC=1
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    make install PREFIX=/usr DESTDIR="$pkgdir"
+    make -C ui RAVEN_STATIC=1 install PREFIX=/usr DESTDIR="$pkgdir"
+    install -Dm644 LICENSE-AGPL-3.0 "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,35 @@
+# Template file for 'clipboard-no-bs'
+pkgname=clipboard-no-bs
+version=0.0.1
+revision=1
+# NOTE: build the SDK-less source tarball; Raven is built from source below
+# (the vendored static SDK in the normal release tarball is glibc-only and
+# cannot be used for musl).
+distfiles="https://github.com/vedantdubal-141/clipboard-no-bs/releases/download/v${version}/${pkgname}-${version}-src.tar.gz
+ https://github.com/vedantdubal-141/clipboard-no-bs/releases/download/v${version}/raven-0.3.1.tar.gz"
+checksum="SKIP SKIP"
+hostmakedepends="cmake ninja pkgconf wayland-devel wayland-protocols"
+makedepends="libX11-devel libxcb-devel vulkan-loader"
+depends="wl-clipboard xclip imagemagick curl vulkan-loader"
+short_desc="Lightweight clipboard history manager for X11 and Wayland"
+maintainer="vedantdubal-141 <vedant.dubal.cg@gmail.com>"
+license="AGPL-3.0-or-later"
+homepage="https://github.com/vedantdubal-141/clipboard-no-bs"
+
+do_build() {
+    # Raven from source into the layout ui/Makefile expects
+    cmake -S raven-0.3.1 -B raven-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build raven-build -j$NowMakeJobs
+    cmake --install raven-build --prefix raven-install
+    mkdir -p raven-sdk/gnu-static
+    cp -a raven-install/include raven-sdk/gnu-static/
+    cp -a raven-install/lib raven-sdk/gnu-static/
+    make $makejobs
+    make -C ui RAVEN_STATIC=1 $makejobs
+}
+
+do_install() {
+    make install PREFIX=/usr DESTDIR=$DESTDIR
+    make -C ui RAVEN_STATIC=1 install PREFIX=/usr DESTDIR=$DESTDIR
+    vlicense LICENSE-AGPL-3.0
+}
