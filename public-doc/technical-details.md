@@ -103,3 +103,7 @@ frosted-glass and solid looks):
   `.gif` URLs from configured URL templates in
   `~/.config/clip/gif-sources.conf` (`%s` placeholder), downloads asynchronously
   on click, and hands the file to `wl-copy`/`xclip`.
+
+## Credits
+
+Built with [Raven](https://github.com/oscar-soirey/Raven) (Oscar Soirey) **v0.3.1** — the exact version vendored in the release tarball and shipped as the `raven-0.3.1.tar.gz` release asset.

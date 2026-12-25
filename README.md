@@ -38,6 +38,20 @@ And it should have features like:
 | :---: | :---: | :---: |
 | ![Kaomoji](public-doc/images/04-kaomoji.png) | ![Symbols](public-doc/images/05-symbols.png) | ![Settings](public-doc/images/06-settings.png) |
 
+## Credits
+
+The picker (`clipboard-no-bs`) is built with [Raven](https://github.com/oscar-soirey/Raven)
+by Oscar Soirey — a lightweight, multithreaded GUI library in C.
+This release was built and tested against **Raven v0.3.1** (the vendored
+static SDK in the release tarball, and the `raven-0.3.1.tar.gz` release
+asset are both that exact version). Huge thanks to Oscar for making a
+proper C toolkit that works on X11 and Wayland without dragging in a
+whole framework — clipboard-no-bs wouldn't exist without it.
+
+License note: Raven itself is Apache-2.0; clipboard-no-bs is dual-licensed
+AGPL-3.0-or-later / McRae (packages ship as AGPL-3.0-or-later), and links
+Raven statically. See `LICENSE`.
+
 ## Docs
 
 - [Installation Guide](public-doc/installation.md)
