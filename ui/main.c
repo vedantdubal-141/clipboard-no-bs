@@ -1864,6 +1864,18 @@ static void move_selection(int delta)
         sel = app.nf - 1;
     app.sel = sel;
     rebuild_rows();
+    update_header();
+}
+
+/* Tab cycling: like Down/Up but wraps around the filtered results (the
+ * find-in-page behaviour: Tab, Tab, Tab to the match you want, Enter). */
+static void move_selection_wrap(int delta)
+{
+    if (!app.nf)
+        return;
+    app.sel = ((app.sel + delta) % app.nf + app.nf) % app.nf;
+    rebuild_rows();
+    update_header();
 }
 
 static float clampf(float v, float lo, float hi);
@@ -1914,6 +1926,14 @@ static int on_window_event(Rid window, const REvent *ev, void *ud)
         return 0;
     if (ev->key == R_KEY_ENTER && (ev->modifiers & R_MOD_SHIFT)) {
         copy_selected_mode(1, 0);
+        return 1;
+    }
+    if (ev->key == R_KEY_TAB) {
+        move_selection_wrap((ev->modifiers & R_MOD_SHIFT) ? -1 : 1);
+        return 1;
+    }
+    if ((ev->modifiers & R_MOD_CTRL) && ev->key == R_KEY_G) {
+        move_selection_wrap((ev->modifiers & R_MOD_SHIFT) ? -1 : 1);
         return 1;
     }
     if (ev->key == R_KEY_DOWN) {
@@ -1973,6 +1993,13 @@ static void update_header(void)
     }
     if (!g_daemon)
         snprintf(h + strlen(h), sizeof h - strlen(h), "   ·   clipboard-no-bs-daemon off");
+    if ((app.tab == TAB_CLIP || app.tab == TAB_FAV) && app.nf > 0 &&
+        app.search && app.search != R_INVALID_ID) {
+        const char *q = Rtext_input_get_text(app.search);
+        if (q && *q)
+            snprintf(h + strlen(h), sizeof h - strlen(h),
+                     "   \u00b7   match %d/%d", app.sel + 1, app.nf);
+    }
     Rlabel_set_text(app.header, h);
 }
 
@@ -3364,6 +3391,7 @@ static void build_ui(void)
     Rid foot = hbox(root, 12, 0);
     label(foot, "↑↓ move", 10, 0.45f);
     label(foot, "Enter copy", 10, 0.45f);
+    label(foot, "Tab next match", 10, 0.45f);
     label(foot, "Shift+Enter keep", 10, 0.45f);
     label(foot, "Ctrl+Shift+C plain", 10, 0.45f);
     label(foot, "Ctrl+± zoom", 10, 0.45f);
@@ -3381,6 +3409,7 @@ static void build_ui(void)
     Raction_bind("clip.pin", on_action, &app);
     Raction_bind("clip.copy", on_action, &app);
 
+    Rwindow_set_tab_navigation(app.window, 0);
     Rwindow_set_event_hook(app.window, on_window_event, NULL);
     Rwidget_focus(app.search);
     set_tab(TAB_CLIP);
@@ -3403,6 +3432,7 @@ static void picker_usage(const char *argv0)
     printf("  Up/Down           move selection      Enter        copy and quit\n");
     printf("  Shift+Enter       copy, stay open     Ctrl+Shift+C copy as plain text\n");
     printf("  Ctrl+P            pin/unpin          Esc          quit\n");
+    printf("  Tab / Shift+Tab   next / previous match (wraps), Ctrl+G same\n");
     printf("  Ctrl+=/-/0        UI scale           double-click copy\n\n");
     printf("Environment:\n");
     printf("  CLIP_DIR          store directory (default ~/.local/share/clip)\n");
@@ -3481,6 +3511,14 @@ int main(int argc, char **argv)
         for (int i = 0; i < TAB_COUNT; i++)
             if (!strcmp(tab, names[i]))
                 set_tab((Tab)i);
+    }
+    const char *search = getenv("CLIP_UI_SEARCH");
+    if (search && *search) {
+        Rtext_input_set_text(app.search, search);
+        app.sel = 0;
+        filter();
+        rebuild_rows();
+        update_header();
     }
     const char *query = getenv("CLIP_UI_QUERY");
     if (query)
