@@ -7,5 +7,19 @@ override_dh_auto_build:
 	make -C ui RAVEN_STATIC=1
 
 override_dh_auto_install:
-	make install PREFIX=/usr DESTDIR=debian/clipboard-no-bs
-	make -C ui RAVEN_STATIC=1 install PREFIX=/usr DESTDIR=debian/clipboard-no-bs
+	make install PREFIX=/usr DESTDIR=$(CURDIR)/debian/clipboard-no-bs
+	make -C ui RAVEN_STATIC=1 install PREFIX=/usr DESTDIR=$(CURDIR)/debian/clipboard-no-bs
+
+# the user unit is installed by the dh_auto_install override above;
+# no maintainer-script snippets are generated for it
+override_dh_installsystemduser:
+	@true
+
+# strip-nondeterminism is optional (reproducibility); skip when unavailable
+override_dh_strip_nondeterminism:
+	@true
+
+# on a real Debian system dh_shlibdeps resolves these from the dpkg database;
+# the fallback only fires when building outside Debian (no dpkg database)
+override_dh_shlibdeps:
+	dh_shlibdeps || echo "shlibs:Depends=libc6, libwayland-client0, libxcb1, libxcb-xfixes0, libx11-6" > debian/clipboard-no-bs.substvars
