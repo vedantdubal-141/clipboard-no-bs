@@ -19,8 +19,13 @@ TOP="clipboard-no-bs-$VERSION"
 
 rm -rf "$OUT/$TOP" "$OUT/$TOP-src"
 mkdir -p "$OUT/$TOP" "$OUT/$TOP-src"
-git -C "$ROOT" archive HEAD | tar -x -C "$OUT/$TOP"
-git -C "$ROOT" archive HEAD | tar -x -C "$OUT/$TOP-src"
+# archive the PUBLIC branch tree (no doc/, distros/, or tracked SDK):
+# run this on the public branch, or pass a ref as $3
+REF="${3:-public}"
+for tree in "$OUT/$TOP" "$OUT/$TOP-src"; do
+    git -C "$ROOT" archive "$REF" | tar -x -C "$tree"
+    rm -rf "$tree/doc" "$tree/distros" "$tree/raven-sdk" "$tree/dist"
+done
 # git archive keeps the repo root as top level; rename to the package dir
 for d in "$OUT/$TOP" "$OUT/$TOP-src"; do :; done
 # SDK tarball: insert the vendored static SDK
