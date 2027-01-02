@@ -3415,7 +3415,7 @@ static void build_ui(void)
     set_tab(TAB_CLIP);
 }
 
-#define CLIPBOARD_NO_BS_VERSION "0.0.1"
+#define CLIPBOARD_NO_BS_VERSION "0.0.2"
 
 static void picker_usage(const char *argv0)
 {

@@ -22,7 +22,7 @@
         {
           clipboard-no-bs = pkgs.stdenv.mkDerivation {
             pname = "clipboard-no-bs";
-            version = "0.0.1";
+            version = "0.0.2";
             src = ./.;
 
             nativeBuildInputs = with pkgs; [

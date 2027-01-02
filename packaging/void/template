@@ -1,6 +1,6 @@
 # Template file for 'clipboard-no-bs'
 pkgname=clipboard-no-bs
-version=0.0.1
+version=0.0.2
 revision=1
 # NOTE: build the SDK-less source tarball; Raven is built from source below
 # (the vendored static SDK in the normal release tarball is glibc-only and

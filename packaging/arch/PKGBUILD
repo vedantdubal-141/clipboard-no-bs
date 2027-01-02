@@ -1,6 +1,6 @@
 # Maintainer: vedantdubal-141 <vedant.dubal.cg@gmail.com>
 pkgname=clipboard-no-bs
-pkgver=0.0.1
+pkgver=0.0.2
 pkgrel=1
 pkgdesc="Lightweight clipboard history manager for X11 and Wayland"
 arch=('x86_64')

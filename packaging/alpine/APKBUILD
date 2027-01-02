@@ -2,7 +2,7 @@
 # NOTE: build the SDK-less source tarball; Raven is built from source below
 # (the vendored static SDK in the normal release tarball is glibc-only).
 pkgname=clipboard-no-bs
-pkgver=0.0.1
+pkgver=0.0.2
 pkgrel=0
 pkgdesc="Lightweight clipboard history manager for X11 and Wayland"
 url="https://github.com/vedantdubal-141/clipboard-no-bs"

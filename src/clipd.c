@@ -29,7 +29,7 @@ static void on_data(const char *mime, const void *data, size_t len, void *user)
         fprintf(stderr, "clipboard-no-bs-daemon: stored %s (%zu bytes)\n", mime, len);
 }
 
-#define CLIPBOARD_NO_BS_DAEMON_VERSION "0.0.1"
+#define CLIPBOARD_NO_BS_DAEMON_VERSION "0.0.2"
 
 static void usage(const char *argv0)
 {

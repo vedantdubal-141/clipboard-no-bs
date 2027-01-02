@@ -1,5 +1,5 @@
 Name:           clipboard-no-bs
-Version:        0.0.1
+Version:        0.0.2
 Release:        1%{?dist}
 Summary:        Lightweight clipboard history manager for X11 and Wayland
 License:        AGPL-3.0-or-later
@@ -33,5 +33,8 @@ make -C ui RAVEN_STATIC=1 install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %doc README.md public-doc
 
 %changelog
+* Sat Jan 02 2027 vedantdubal-141 <vedant.dubal.cg@gmail.com> - 0.0.2-1
+- Tab-to-next-match search cycling, daemon auto-start, --help/--version flags
+
 * Fri Dec 25 2026 vedantdubal-141 <vedant.dubal.cg@gmail.com> - 0.0.1-1
 - Initial Copr package

@@ -1,10 +1,10 @@
 Name:           clipboard-no-bs
-Version:        0.0.1
+Version:        0.0.2
 Release:        0
 Summary:        Lightweight clipboard history manager for X11 and Wayland
 License:        AGPL-3.0-or-later
 URL:            https://github.com/vedantdubal-141/clipboard-no-bs
-Source0:        clipboard-no-bs-0.0.1.tar.gz
+Source0:        clipboard-no-bs-0.0.2.tar.gz
 # vendored Raven SDK is x86_64-only; aarch64 needs Raven built from source
 ExclusiveArch:  x86_64
 BuildRequires:  gcc make pkg-config wayland-devel libxcb-devel libX11-devel
@@ -34,5 +34,8 @@ make -C ui RAVEN_STATIC=1 install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %doc README.md public-doc
 
 %changelog
+* Sat Jan 02 2027 sakura-tsuki - 0.0.2-0
+- Tab-to-next-match search cycling, daemon auto-start, --help/--version flags
+
 * Mon Dec 28 2026 sakura-tsuki - 0.0.1-0
 - Initial OBS package (0.0.1)

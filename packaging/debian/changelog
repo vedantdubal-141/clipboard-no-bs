@@ -1,4 +1,10 @@
-clipboard-no-bs (0.0.1-1) unstable; urgency=medium
+clipboard-no-bs (0.0.2-1) unstable; urgency=medium
+
+  * Tab-to-next-match search cycling, daemon auto-start, --help/--version.
+
+ -- vedantdubal-141 <vedant.dubal.cg@gmail.com>  Sat, 02 Jan 2027 21:20:00 +0900
+
+clipboard-no-bs (0.0.2-1) unstable; urgency=medium
 
   * Initial release.
 

@@ -10,7 +10,7 @@
 #                                         from source: musl distros, Nix)
 # plus SHA256SUMS for both.
 set -euo pipefail
-VERSION="${1:-0.0.1}"
+VERSION="${1:-0.0.2}"
 SDK="${2:-raven-sdk/gnu-static}"
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/dist"
