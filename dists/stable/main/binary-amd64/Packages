@@ -1,0 +1,20 @@
+Package: clipboard-no-bs
+Version: 0.0.2-1
+Architecture: amd64
+Maintainer: vedantdubal-141 <vedant.dubal.cg@gmail.com>
+Installed-Size: 4034
+Depends: libc6, libwayland-client0, libxcb1, libxcb-xfixes0, libx11-6, wl-clipboard, xclip, imagemagick, curl, libvulkan1
+Recommends: wtype, xdotool
+Filename: pool/main/c/clipboard-no-bs_0.0.2_amd64.deb
+Size: 1585188
+MD5sum: 13efb9c8fdeaa26a733d269c04222b1a
+SHA1: 0fee14670e360d4250379e8abed9e6bca276e2f1
+SHA256: 5d87a242d7f324dbf27f113a7052304ae7470831b8781e5840e9dce64102beb7
+Section: x11
+Priority: optional
+Homepage: https://github.com/vedantdubal-141/clipboard-no-bs
+Description: Lightweight clipboard history manager for X11 and Wayland
+ Small C clipboard history daemon and picker with no desktop-environment
+ dependency. Works on Wayland (ext-data-control) and X11/Xlibre (XFIXES):
+ text and image history, pinning, emoji, kaomoji, symbols and GIF tabs.
+

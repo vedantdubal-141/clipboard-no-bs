@@ -1,0 +1,10 @@
+Origin: clipboard-no-bs
+Label: clipboard-no-bs
+Suite: stable
+Codename: stable
+Architectures: amd64
+Components: main
+Date: Sat, 02 Jan 2027 12:30:32 +0000
+SHA256:
+ cafe09a9c84fb285f36e7ca9f3b7b594b4ee2da305a5e8095032e10b2286cc73              901 main/binary-amd64/Packages
+ a4303edd7c1373db5fde34c53c11f749b62d384ff57cca64dc47eb6994f61703              596 main/binary-amd64/Packages.gz
