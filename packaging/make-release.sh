@@ -13,6 +13,10 @@ set -euo pipefail
 VERSION="${1:-0.0.2}"
 SDK="${2:-raven-sdk/gnu-static}"
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ ! -d "$ROOT/$SDK" ] && [ ! -d "$SDK" ]; then
+    echo "make-release: SDK tree not found at $SDK (pass its path as \$2)" >&2
+    exit 1
+fi
 OUT="$ROOT/dist"
 mkdir -p "$OUT"
 TOP="clipboard-no-bs-$VERSION"
